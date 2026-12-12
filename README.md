@@ -16,7 +16,8 @@ Sessions keep running when you close the window.
 - **Claude Code** (`claude`) and/or the **Codex CLI** (`codex`), signed in as usual.
 - **GitHub CLI** (`gh`), signed in, for the PR chips on cards and for starting a session from a GitHub repo.
   Optional: the board works without it.
-- **Docker** and **Node.js 20+**, only for sandboxed sessions (see below).
+- **Node.js 20+**, for Kanbarn's small local server: the PR reviewer, the usage meters and the broker for sandboxes.
+- **Docker**, only for sandboxed sessions (see below).
 
 ## Install
 
@@ -39,9 +40,12 @@ Then press **Ctrl+Shift+L** in Herdr until the Kanbarn board shows, or pick it i
 layout stays as it was, and Ctrl+Shift+L switches back.
 
 - **Update:** `git pull`, then run the installer again.
-- **Remove:** delete `layouts/kanbarn.json` and `mods/kanbarn/` from Herdr's folder.
+- **Remove:** delete `layouts/kanbarn.json` and `mods/kanbarn/` from Herdr's folder, stop the server with
+  `hc kill kanbarn-server`, and delete `~/.kanbarn` (sandbox records and the broker's sign-ins).
 - **Herdr's folder** is `~/.config/herdr-app`, or `$HERDR_APP_HOME` when that's set. The installers copy into it
   rather than link: Herdr reloads what changes in its own folder, but doesn't see edits made through a link.
+- The installers also run `npm install` in `server/`, and write `mods/kanbarn/kanbarn.json` with where this checkout
+  is, so the board can start the server from it. Keep the checkout where it is, or install again after moving it.
 
 ## Using it
 
@@ -56,8 +60,12 @@ layout stays as it was, and Ctrl+Shift+L switches back.
   keeps running. **Full screen** in the open session's header hides the board until you leave it. Right-click a
   card, or use its **⋯**, to rename it, open its folder in VS Code, move it to another lane or end it.
 - **On each card:** its branch, its folder (click to show it in Finder or your file manager), and buttons for its
-  **PR** (number and state: green open, grey draft, purple merged, red closed), its branch on **GitHub**, and
-  **VS Code**.
+  **PR** (number and state: green open, grey draft, purple merged, red closed), **Review** (the PR in Kanbarn's
+  reviewer), its branch on **GitHub**, and **VS Code**.
+- **Usage** (top right): your Claude plan's 5-hour and 7-day windows, and ChatGPT's when Codex is signed in. The tick
+  is even pace for the time gone; *+N* means you're N points ahead of it. Amber when ahead or past 70%, red when far
+  ahead or past 90%. Hover for when you'd run out at this rate.
+- **Reviews** (top right): PRs waiting for your review and your own open ones, in the reviewer.
 - **Drag cards** between lanes, or up and down within one. The order is kept.
 - **Lanes:** **+ Add lane** at the end of the board. Double-click a lane's name to rename it. Its **⋯** moves it,
   adds a lane after it, makes it where new sessions start, or deletes it (its cards move to the lane before).
@@ -71,43 +79,67 @@ In **Settings → Look**, while the board is shown:
   each with a menu to rename, reorder, park or close it).
 - **Cards:** *Full*, or *Compact* (just the name and status).
 - **Session panel width:** *Drag* (keeps the width you drag it to), *Narrow* or *Wide*.
+- **PR links from terminals:** where a GitHub PR link opens when you Cmd-click (Ctrl-click) it in a terminal:
+  *GitHub* (the default) or *Kanbarn reviewer*.
 
 Light, dark and colours come from Herdr's own **Theme** settings.
 
 ### What the board runs
 
 As you, on your machine: `gh` (to look up PRs, list your repos and clone), `git` (to read a folder's GitHub remote
-and check a folder before cloning), `hc read` (to show what a waiting agent asks), `herdr-app do` (to start sessions), `code` (Open in VS Code)
-and your system's open command for links. It reads no files outside Herdr's folder except
+and check a folder before cloning), `hc read` (to show what a waiting agent asks), `herdr-app do` (to start sessions), `code` (Open in VS Code),
+your system's open command for links, and `node server/bin/kanbarn.js` from this checkout (the server, usage, sandboxes). It reads no files outside Herdr's folder except
 `~/.overwatch/settings.json`, once, to copy lanes from Overwatch if it's installed.
+
+## The PR reviewer
+
+A full review page in your browser, carried over from Overwatch: the diff with syntax highlighting, comment threads,
+suggestions, a pending review you submit as Comment, Approve or Request changes, checks and their logs, labels,
+reviewers, merge, and **Ask** on any line, which streams Claude's answer about that code.
+
+- **Open it** with a card's **Review**, the **Reviews** button, or by Cmd-clicking a PR link in a terminal (with the
+  *PR links from terminals* option set to *Kanbarn reviewer*).
+- **It acts as you.** It uses your own `gh` login, so what you do there happens on GitHub under your name. **Ask**
+  runs your own `claude` with no tools: it reads the diff and answers, nothing else.
+- **Only your browser gets in.** It's served by Kanbarn's server on `127.0.0.1:7710`. The board opens it with a
+  one-time sign-in link that becomes a cookie, and every page and API call needs that cookie. If a page says to
+  open it from the board, do that (or run `node server/bin/kanbarn.js url`).
+
+## Kanbarn's server
+
+One small Node process, `server/`, which the board starts under herdr-core the first time it's needed (Reviews,
+Review, usage or a sandbox). It shows up as the `kanbarn-server` terminal (`hc read kanbarn-server`) and keeps running
+when Herdr closes. It listens only on `127.0.0.1:7710` and has two sides, each with its own lock:
+
+- **The reviewer**, for your browser, behind the cookie above.
+- **The broker**, for sandboxes, at `/broker/*`, where each sandbox asks with its own key.
+
+From `server/`, `node bin/kanbarn.js` with no arguments lists its commands.
 
 ## Sandboxed sessions (preview)
 
-A sandbox is a Docker container with only the session's project folder mounted, added to Herdr as a machine. Herdr
-runs that session's terminals inside it, so its assistant can do what it likes there without reaching the rest of
-your machine.
+**What it is.** A sandbox is a Docker container that sees only the session's folder. Herdr treats it as another
+machine and runs the session's terminals inside it, so the assistant can install, delete and run what it likes there
+without reaching the rest of your computer. Its edits land in your folder as usual, since the folder is shared.
 
-A sandbox still needs Claude, GitHub and maybe AWS. The **broker** (`broker/`, Node, no dependencies) provides them
-without your own logins:
-- **Its own sign-ins** to Claude, ChatGPT and GitHub, made in throwaway containers and kept in
-  `~/.kanbarn/broker-home`.
-- **Short-lived AWS credentials** for a profile you choose.
-- **A key per sandbox:** each sandbox asks with its own key, and removing the sandbox revokes it.
-- **Local only:** it listens on `127.0.0.1:7710`, and containers reach it through `host.docker.internal`.
+**Starting one.** In **New session**, pick **In a sandbox** under *Where it runs*. The dialog shows what the sandbox
+will be able to use, with **Sign in…** beside anything missing. The first sandbox builds the image in `docker/`,
+which takes a few minutes; later ones start in seconds. Its card shows a **⬢ sandbox** chip.
 
-```sh
-cd broker
-hc run --bg --keep --name kanbarn-broker -- node bin/kanbarn-broker.js serve   # keep it running under herdr-core
-node bin/kanbarn-broker.js login claude      # once each: claude, github, codex
-node bin/kanbarn-broker.js status
-node bin/kanbarn-broker.js sandbox create --dir ~/code/project [--agent codex] [--aws-profile dev]
-node bin/kanbarn-broker.js sandbox ls
-node bin/kanbarn-broker.js sandbox rm <id>
-```
+**How it signs in.** Not with your logins: those never enter a container. Kanbarn's **broker** keeps its own:
+- **Claude, ChatGPT and GitHub:** sign it in once each, with **Sign in…** in the dialog (or
+  `node bin/kanbarn.js login claude|codex|github` in `server/`). Each sign-in runs in a throwaway container and is
+  kept in `~/.kanbarn/broker-home`, apart from your own. In the sandbox, `git push` and `gh` use the broker's GitHub
+  sign-in, and commits are made under its name.
+- **AWS (optional):** pick one of your profiles in the dialog, and the sandbox gets short-lived keys for it.
+- **One key per sandbox:** each sandbox asks the broker with its own key. Ending the sandbox makes the key worthless.
 
-The first `sandbox create` builds the image in `docker/`, which takes a few minutes. It prints the Herdr machine to
-start a space on and the command for the assistant. It refuses to mount your home folder, a folder above it, or the
-broker's own folder. The board can't start sandboxes yet.
+**Ending one.** Ending its last session (**End session** on the card) closes its space, and the board then removes
+the container, its machine in Herdr and its key. Removing it by hand: `node bin/kanbarn.js sandbox ls` and
+`sandbox rm <id>` in `server/`.
+
+**What it refuses.** Your home folder, a folder above it, `~/.kanbarn`, and `~/.overwatch`: mounting those would hand
+the sandbox your files or the broker's sign-ins.
 
 ## Coming from Overwatch
 

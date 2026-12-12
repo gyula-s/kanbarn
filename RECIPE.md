@@ -10,8 +10,13 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 
 - **Title bar** (46px, `chrome`, bottom border `border`, draggable): "Kanbarn" in 14px semibold, left of it room for
   the macOS traffic lights (88px left padding on macOS, 16 elsewhere). Then live counts: a 7px `blocked` dot with
-  "N need(s) you" in `blocked`, and a spinner with "N working" in `muted`. On the right, a primary **New session**
-  button (28px tall, `solid` fill, `solid_foreground` text, 7px radius).
+  "N need(s) you" in `blocked`, and a spinner with "N working" in `muted`. On the right: usage meters, a **Reviews**
+  button, and a primary **New session** button (28px tall, `solid` fill, `solid_foreground` text, 7px radius).
+- **Usage meters**, one per window ("5h", "7d"; grouped under "Claude" and "ChatGPT" when both report), all 12px
+  JetBrains Mono: the label in `dim`, a 64×4px bar (`border` track, fill `muted`), a 1×10px `foreground` tick at even
+  pace for the time gone, the percent, "+N" when N points ahead of even pace, and the time to reset in `dim`. Amber
+  (`blocked`) when ahead or at 70%+, red (`ansi1`) when 15+ ahead or at 90%+. The tooltip gives even pace and when
+  you'd run out at this rate.
 - **Board** (`canvas` background, scrolls sideways): lanes 300px wide with 1px `border` dividers. Each lane's header
   (22px): its name in 13px semibold, a count pill (`raised`, 11px `muted`), "new sessions" in 10.5px `dim` on the
   lane new sessions start in, and a **⋯** at the right. After the last lane, a 180px column with "+ Add lane" in
@@ -26,7 +31,8 @@ Clicking a card slides its terminal in beside the board; the board stays in view
      folder in 11px mono `dim`, with the home folder as `~`; clicking it shows the folder in Finder (or opens it).
   5. Buttons, 22px tall, 1px `input` border on `raised`, 11.5px, wrapping: the PR ("● #159 open ↗", the dot open
      `#53cf91`, draft `#8a898e`, merged `#a690e8`, closed `#e0707f`; not looked up on main/master), "GitHub ↗"
-     (the branch's page on GitHub, from the folder's `origin` remote) and "VS Code" (this machine only).
+     (the branch's page on GitHub, from the folder's `origin` remote) and "VS Code" (this machine only). With a PR,
+     "Review" opens it in Kanbarn's reviewer. A sandbox's chip reads "⬢ sandbox".
 - **Side panel** (hidden until a card opens; 900px, 420–1600, `background`): a 44px header with the session's name,
   its folder, "Keeps running when closed", **Open in VS Code**, **Full screen** (hides the board and gives the panel
   its width; **Exit full screen** puts the dragged width back) and **✕**; below it the tab's panes with 6px gaps,
@@ -58,8 +64,17 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   - a repo the login can't see: refused.
   Then `gh repo clone <repo> <folder>`: into the folder itself, never a subfolder. The session starts as a new tab
   in the space that already has that folder, else a new space, and lands in the chosen lane.
+  *Where it runs*: On this computer, or In a sandbox, which explains what a sandbox is and lists the broker's sign-ins
+  for the chosen assistant and GitHub (a `done` dot, or a `blocked` one with **Sign in…**, which runs
+  `kanbarn login <kind>` in a new tab shown in the side panel), plus None or one of your AWS profiles. Start runs
+  `kanbarn sandbox create`, then `space.new` on its machine.
+- **Sandboxes end with their space**: End session on a sandbox's last tab closes its space; every minute the board
+  removes sandboxes (`kanbarn sandbox rm`) whose machine is connected but has no space, once they're 5 minutes old.
+- **Reviewer**: Review, Reviews and a Cmd-clicked PR link (`link.js`, when the *PR links from terminals* option is
+  *Kanbarn reviewer*) start the server if needed (`hc run --bg --keep --name kanbarn-server`) and open
+  `http://127.0.0.1:7710/...?token=<~/.kanbarn/web-token>`; the server swaps the token for a cookie.
 - **Options** (Settings → Look): Board columns *Lanes*/*Spaces*, Cards *Full*/*Compact*, Session panel width
-  *Drag*/*Narrow* (700px)/*Wide* (1250px). By space, each column is a Herdr space with its folder and machine under
+  *Drag*/*Narrow* (700px)/*Wide* (1250px), PR links from terminals *GitHub*/*Kanbarn reviewer*. By space, each column is a Herdr space with its folder and machine under
   its name, and a menu: New session here…, Rename…, Move left/right (`space.move`), Park/Unpark (parked spaces fold
   into a 220px "Parked" column; click one to bring it back), Close space….
 
@@ -69,9 +84,13 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   `theme: {light: paper, dark: graphite}`, `ui_font: Geist`, `movable: false`, the `options` above) holding
   block `top` (46px, `window_drag`) and row `body`. `body` holds block `board` (`canvas`) and column `side` (hidden,
   900px), which holds block `panel` (44px) and block `work` (`{tab: "active", pane: {...}}`).
-- **One mod**, `mods/kanbarn` (`mod.json`: `{"place": "none"}`), drawing every part from `props().part`: `top`,
-  `board`, `panel` in the layout; `menu`, `lane`, `space` as popups; `new` as a dialog. `repos.js` holds the GitHub
-  repo listing and folder checks. `spinner.svg` is the spinner.
+- **One mod**, `mods/kanbarn` (`mod.json`: `place: none` and a `link_handlers` rule for GitHub PR links), drawing
+  every part from `props().part`: `top`, `board`, `panel` in the layout; `menu`, `lane`, `space` as popups; `new` as
+  a dialog. `repos.js` holds the GitHub repo listing and folder checks, `local.js` starts and calls Kanbarn's server,
+  `link.js` handles PR links, `spinner.svg` is the spinner. The installer writes `kanbarn.json` (`{root}`: the
+  checkout) beside them.
+- **Server** `server/` (Node, Express): the reviewer pages and API behind a cookie, `/broker/*` behind per-sandbox
+  keys, and the `kanbarn` command (`serve`, `url`, `usage`, `status`, `login`, `sandbox create|ls|rm`).
 - **State** in `shared()`: `kanbarn.lanes` `[{id, name}]`, `kanbarn.newLane`, `kanbarn.cards` (tab → lane),
   `kanbarn.order` (tab ids top to bottom), `kanbarn.open`, `kanbarn.editLane`, `kanbarn.parked`,
   `kanbarn.lastFolder`, `kanbarn.full` (`{px}` while full screen), `kanbarn.repos` (`{at, login, list}`, 10 minutes).
@@ -81,7 +100,8 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   `readTextFile`/`writeTextFile`, `window`, `home`, `appHome`, `checking`.
 - **Programs**: `gh pr list --head <branch> --state all` per card (at most once a minute; 200 kept), `gh api
   user/repos` (paginated), `gh repo view`, `gh repo clone`, `git rev-parse`/`remote get-url`, `ls -A` (`dir /b` on
-  Windows), `hc read <terminal>` for blocked agents, `herdr-app do space.new|tab.new`, `git remote get-url origin` per folder (every 5 minutes; 200 kept), `code -n`, `open`/`xdg-open`/`cmd /c start`
+  Windows), `hc read <terminal>` for blocked agents, `node server/bin/kanbarn.js usage --json` every minute,
+  `hc machine ls` and `kanbarn sandbox ls` every minute, `herdr-app do space.new|tab.new`, `git remote get-url origin` per folder (every 5 minutes; 200 kept), `code -n`, `open`/`xdg-open`/`cmd /c start`
   for links and `open`/`xdg-open`/`explorer` for folders.
 
 ## Watch out
@@ -97,6 +117,8 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 - Layout options can't change the theme; leave light, dark and accent to Herdr's own Theme settings.
 - Tabs can't move between spaces, so *Spaces* mode has no "Move to".
 - The repo checks run on this machine only, not on a sandbox machine.
+- Mods have no `setTimeout` or `fetch`: wait on the server with `hc wait --output`, and talk to it through the
+  `kanbarn` command. A wait only sees output printed after it starts, so read the screen first.
 
 ## Done when
 
@@ -108,4 +130,9 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 - A card on a branch with a PR shows its chip in the PR's state, and clicking it opens the PR.
 - New session with `owner/repo` and a new folder clones into that folder (no subfolder) and starts the agent there;
   a folder with other files is refused.
+- Review on a card with a PR opens the reviewer in the browser, signed in, with the token gone from the address; the
+  same address in a browser without the cookie gets 401.
+- The usage meters match Claude Code's own `/usage`.
+- New session In a sandbox starts the agent inside a container that sees only that folder; ending its last session
+  removes the container within a few minutes.
 - `herdr-app check mods/kanbarn` passes for every part.

@@ -12,6 +12,9 @@
   },
   "ui_font": "Geist",
   "movable": false,
+  "link_handlers": [
+    "kanbarn"
+  ],
   "title": "Kanbarn",
   "options": {
     "columns": {
@@ -81,6 +84,22 @@
           }
         }
       }
+    },
+    "pr_links": {
+      "kind": "choice",
+      "label": "PR links from terminals",
+      "description": "Where a GitHub pull request link opens when you Cmd-click (Ctrl-click) it in a terminal.",
+      "default": "github",
+      "choices": [
+        {
+          "value": "github",
+          "label": "GitHub"
+        },
+        {
+          "value": "kanbarn",
+          "label": "Kanbarn reviewer"
+        }
+      ]
     }
   },
   "children": [

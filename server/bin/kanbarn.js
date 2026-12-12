@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// kanbarn-broker: the standalone broker. `kanbarn-broker serve` runs it; the rest signs it in and manages sandboxes.
+// kanbarn: Kanbarn's local server. `kanbarn serve` runs it (the board starts it for you); the rest signs the broker
+// in for sandboxes and manages them.
 import readline from 'node:readline/promises';
 import * as aws from '../lib/aws.js';
 import * as claude from '../lib/claude-auth.js';
@@ -7,13 +8,25 @@ import * as codex from '../lib/codex-auth.js';
 import * as github from '../lib/github.js';
 import * as sandboxes from '../lib/sandboxes.js';
 
-const USAGE = `kanbarn-broker serve                                  run the broker (127.0.0.1:7710; KANBARN_PORT changes it)
-kanbarn-broker status [--json]                        the broker's sign-ins
-kanbarn-broker login claude|codex|github              sign the broker in (runs in a container, never the host's own login)
-kanbarn-broker logout claude|codex|github
-kanbarn-broker sandbox create --dir <folder> [--agent claude|codex] [--aws-profile <name>] [--json]
-kanbarn-broker sandbox ls [--json]
-kanbarn-broker sandbox rm <id>`;
+const USAGE = `kanbarn serve                    run the server: the PR reviewer and the broker, on 127.0.0.1:7710
+kanbarn url [/review/o/r/123]    a link that opens the reviewer in your browser, signed in
+kanbarn status [--json]          the broker's sign-ins, which sandboxes use
+kanbarn usage [--json]           your Claude and ChatGPT plan usage (5-hour and 7-day windows)
+kanbarn login claude|codex|github
+                                 sign the broker in (in a container, never your own login)
+kanbarn logout claude|codex|github
+kanbarn sandbox create --dir <folder> [--agent claude|codex] [--aws-profile <name>] [--json]
+kanbarn sandbox ls [--json]
+kanbarn sandbox rm <id>`;
+
+async function usage() {
+  const [claudeUsage, chatgpt] = await Promise.all([
+    import('../lib/usage.js').then((m) => m.getUsage()),
+    import('../lib/codex-usage.js').then((m) => m.getUsage()),
+  ]);
+  const line = (u) => (u.state !== 'ok' ? u.state : Object.entries(u.windows).map(([k, w]) => `${k} ${Math.round(w.utilization)}%`).join('  '));
+  out({ claude: claudeUsage, chatgpt }, (v) => `Claude: ${line(v.claude)}\nChatGPT: ${line(v.chatgpt)}`);
+}
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flag = (name) => { const i = rest.indexOf(`--${name}`); return i >= 0 ? rest[i + 1] : undefined; };
@@ -81,13 +94,15 @@ async function sandbox(sub) {
 try {
   if (cmd === 'serve') {
     (await import('../lib/server.js')).serve();
-  } else if (cmd === 'status') await status();
+  } else if (cmd === 'url') console.log((await import('../lib/web.js')).pageUrl(rest[0] || '/reviews'));
+  else if (cmd === 'usage') await usage();
+  else if (cmd === 'status') await status();
   else if (cmd === 'login') await login(rest[0]);
   else if (cmd === 'logout') { await SIGN_INS[rest[0]]?.logout(); console.log('Signed out.'); }
   else if (cmd === 'sandbox') await sandbox(rest[0]);
   else { console.log(USAGE); process.exitCode = cmd ? 1 : 0; }
   if (cmd !== 'serve') process.exit(process.exitCode ?? 0);
 } catch (err) {
-  console.error(`kanbarn-broker: ${err.message}`);
+  console.error(`kanbarn: ${err.message}`);
   process.exit(1);
 }

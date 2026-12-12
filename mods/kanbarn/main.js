@@ -8,6 +8,7 @@ import {
   spaces, agents, panes, run, props, exec, shared, setShared, theme, window, home, readTextFile, openOverlay,
   closeOverlay, pickFolder, knownAgents, layout, checking, setAgentOrder, appHome, writeTextFile, notify, layoutOptions,
 } from "herdr";
+import { kanbarn, kanbarnInTab, openPage, openReview, openUrl, prOf } from "./local.js";
 import { parseRepo, looksLikeUrl, repoName, cachedRepos, loadRepos, matchRepos, checkRepoFolder, cloneInto } from "./repos.js";
 
 const MOD = "kanbarn";
@@ -20,7 +21,34 @@ const PARKED = "kanbarn.parked"; // space ids folded into the Parked column
 const ORDER = "kanbarn.order"; // tab ids, top to bottom; a lane shows its cards in this order
 const EDIT_LANE = "kanbarn.editLane";
 const FULL = "kanbarn.full"; // {px}: the open session fills the window; px is the panel width to go back to
-const ORIGIN_TTL_MS = 5 * 60_000; // a lane the menu asked the board to rename inline
+const ORIGIN_TTL_MS = 5 * 60_000;
+const SWEEP_MS = 60_000;
+const USAGE_MS = 60_000;
+const WINDOW_MS = { "5h": 5 * 3_600_000, "7d": 7 * 86_400_000 };
+
+function until(iso, now) {
+  const ms = Date.parse(iso) - now;
+  if (!(ms > 0)) return "now";
+  const h = Math.floor(ms / 3_600_000);
+  const m = Math.floor((ms % 3_600_000) / 60_000);
+  return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h ? `${h}h ${m}m` : `${m}m`;
+}
+
+// Where even use would put you now, and whether this rate runs out before the reset.
+function pace(label, w, now) {
+  const span = WINDOW_MS[label];
+  const left = Date.parse(w.resetsAt) - now;
+  if (!span || !(left > 0) || left > span) return null;
+  const elapsed = span - left;
+  const expected = (elapsed / span) * 100;
+  const runsOutIn = w.utilization > 0 ? ((100 - w.utilization) / w.utilization) * elapsed : Infinity;
+  return { expected, ahead: w.utilization - expected, runsOutIn, short: runsOutIn < left };
+}
+const SANDBOX_GRACE_MS = 5 * 60_000; // a new sandbox gets this long to have its space made before it counts as unused
+const isSandbox = (machine) => /^sbx-[0-9a-f]{8}$/.test(machine ?? "");
+
+// Shows an error from a button's work, which has nowhere else to say it.
+const report = (title) => (e) => notify({ title, body: String(e?.message ?? e), level: "error" }); // a lane the menu asked the board to rename inline
 const DRAG_PX = 6;
 const DEFAULT_LANES = [
   { id: "ready", name: "Ready" }, { id: "doing", name: "In progress" }, { id: "review", name: "Review" }, { id: "done", name: "Done" },
@@ -50,12 +78,6 @@ function dur(ms) {
   if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
   return h < 24 ? `${h}h ${String(m % 60).padStart(2, "0")}m` : `${Math.floor(h / 24)}d`;
-}
-
-function openUrl(url) {
-  const platform = window()?.platform;
-  if (platform === "windows") return exec("cmd", ["/c", "start", "", url]);
-  return exec(platform === "macos" ? "open" : "xdg-open", [url]);
 }
 
 // What a blocked agent asks: the lowest line on its screen that reads as a question.
@@ -254,7 +276,20 @@ export default class Kanbarn extends View {
     if (this.part === "board") this.initBoard(cx);
     else if (this.part === "menu" || this.part === "space" || this.part === "lane") this.armed = false;
     else if (this.part === "new") this.initNew(cx);
+    else if (this.part === "top") this.initTop(cx);
     else cx.timer.every(30_000, (cx) => { this.now = Date.now(); cx.notify(); });
+  }
+
+  // Plan usage, read every minute by `kanbarn usage` (the endpoints only allow so many reads).
+  initTop(cx) {
+    this.usage = null;
+    const read = (cx) => cx.spawn(async (cx) => {
+      try { this.usage = JSON.parse(await kanbarn(["usage", "--json"], 30_000)); } catch { /* keep the last numbers */ }
+      this.now = Date.now();
+      cx.notify();
+    });
+    if (!checking()) read(cx);
+    cx.timer.every(USAGE_MS, read);
   }
 
   render(cx) {
@@ -333,12 +368,31 @@ export default class Kanbarn extends View {
     }
     this.readOrigins(cx, list);
     this.readAsks(cx, list);
+    if (Date.now() - (this.swept ?? 0) > SWEEP_MS) { this.swept = Date.now(); cx.spawn(() => this.sweepSandboxes()); }
     if (!this.importing) {
       this.importing = true;
       cx.spawn(async () => {
         await importSessions().catch((e) => notify({ title: "Import failed", body: String(e.message ?? e), level: "error" }));
         this.importing = false;
       });
+    }
+  }
+
+  // Removes sandboxes whose sessions have all ended: their machine is reachable and has no space left. One that
+  // can't be reached (Docker stopped, say) is left alone, since its spaces just aren't listed then.
+  async sweepSandboxes() {
+    const live = (await exec("hc", ["machine", "ls", "--json"], { timeout: 10_000 }));
+    if (live.code !== 0) return;
+    const machines = JSON.parse(live.stdout || "{}").machines ?? [];
+    if (!machines.some((m) => isSandbox(m.name))) return;
+    let list;
+    try { list = JSON.parse(await kanbarn(["sandbox", "ls", "--json"])); } catch { return; }
+    const used = new Set(spaces().map((sp) => sp.machine).filter(Boolean));
+    for (const sb of list) {
+      const m = machines.find((x) => x.name === sb.machine);
+      if (!m || m.state !== "connected" || used.has(sb.machine)) continue;
+      if (Date.now() - Date.parse(sb.createdAt) < SANDBOX_GRACE_MS) continue;
+      try { await kanbarn(["sandbox", "rm", sb.id]); } catch (e) { report("Couldn't remove a sandbox")(e); }
     }
   }
 
@@ -465,7 +519,7 @@ export default class Kanbarn extends View {
         .child(div().flex_1())
         .child(this.more(`space-more-${sp.id}`, () => this.openSpaceMenu(sp))))
       .child(h_flex().gap(6).items_center().min_w(0)
-        .when(Boolean(sp.machine), (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.raised).text_size(10.5).text_color(t.accent).child(`⬢ ${sp.machine}`)))
+        .when(Boolean(sp.machine), (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.raised).text_size(10.5).text_color(t.accent).child(isSandbox(sp.machine) ? "⬢ sandbox" : `⬢ ${sp.machine}`)))
         .child(div().min_w(0).truncate().font_family("JetBrains Mono").text_size(11).text_color(t.dim).child(tildify(sp.folder) || "~")));
     const parkedColumn = v_flex().id("col-parked").w(220).flex_none().h_full().gap(6).px(10).pt(12).border_r(1).border_color(t.border)
       .child(h_flex().h(22).gap(8).items_center().px(2)
@@ -599,6 +653,8 @@ export default class Kanbarn extends View {
         div().text_color(t.muted).child("↗"),
       ], () => openUrl(pr.url), pr.title ? `${pr.title}: open the PR on GitHub` : "Open the PR on GitHub"));
     }
+    const target = pr && prOf(pr.url);
+    if (target) out.push(this.action(`review-${s.id}`, [div().child("Review")], () => openReview(target).catch(report("Couldn't open the reviewer")), "Open the PR in Kanbarn's reviewer"));
     if (repo) out.push(this.action(`gh-${s.id}`, [div().child("GitHub"), div().text_color(t.muted).child("↗")], () => openUrl(githubUrl(repo, s.branch)), `${repo}${s.branch ? ` at ${s.branch}` : ""} on GitHub`));
     if (s.cwd && !s.space.machine) out.push(this.action(`code-${s.id}`, [div().child("VS Code")], () => exec("code", ["-n", s.cwd])));
     return h_flex().flex_wrap().gap(6).pt(3).children(out);
@@ -654,7 +710,7 @@ export default class Kanbarn extends View {
       // By space, the column already says where; a session only names its folder when it has wandered off.
       .when(!compact() && (!bySpace() || tildify(s.cwd) !== tildify(s.space.folder)), (el) => el.child(h_flex().gap(6).items_center().min_w(0)
         .child(this.glyph(s))
-        .when(Boolean(s.space.machine) && !bySpace(), (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.raised).text_size(10.5).text_color(t.accent).child(`⬢ ${s.space.machine}`)))
+        .when(Boolean(s.space.machine) && !bySpace(), (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.raised).text_size(10.5).text_color(t.accent).child(isSandbox(s.space.machine) ? "⬢ sandbox" : `⬢ ${s.space.machine}`)))
         .child(div().id(`path-${s.id}`).min_w(0).truncate().font_family("JetBrains Mono").text_size(11).text_color(t.dim)
           .when(!s.space.machine, (el) => el.cursor_pointer().hover((st) => st.text_color(t.foreground)).tooltip(window()?.platform === "macos" ? "Show in Finder" : "Open the folder")
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -693,7 +749,9 @@ export default class Kanbarn extends View {
         if (!this.armed) { this.armed = true; cx.notify(); return; }
         done();
         if (shared(OPEN) === s.id) closeSession();
-        run("tab.close", { id: s.id, confirmed: true });
+        // A sandbox's space ends with its last session, and the board then removes the sandbox.
+        if (isSandbox(s.space.machine) && s.space.tabs.length === 1) run("space.close", { id: s.space.id, confirmed: true });
+        else run("tab.close", { id: s.id, confirmed: true });
       }, true));
   }
 
@@ -780,7 +838,46 @@ export default class Kanbarn extends View {
           .child(spinner(10, t.working))
           .child(div().text_size(12).text_color(t.muted).child(`${working} working`)))))
       .child(div().flex_1())
+      .children(this.usageMeters())
+      .child(noDrag(this.button("reviews", "Reviews", false, () => openPage("/reviews").catch(report("Couldn't open Reviews")))))
       .child(noDrag(this.button("new-session", "New session", true, () => newSession())));
+  }
+
+  usageMeters() {
+    const u = this.usage;
+    if (!u) return [];
+    const ok = (x) => x && !["no_credentials", "auth_error"].includes(x.state) && x.windows;
+    const meters = (x, who) => [["5h", x.windows.five_hour], ["7d", x.windows.seven_day]].filter(([, w]) => w).map(([l, w]) => this.meter(`${who}-${l}`, l, w));
+    const groups = [ok(u.claude) && ["Claude", meters(u.claude, "claude")], ok(u.chatgpt) && ["ChatGPT", meters(u.chatgpt, "chatgpt")]].filter((g) => g && g[1].length);
+    const t = theme();
+    return groups.map(([name, ms]) => h_flex().id(`usage-${name}`).gap(16).items_center().pr(8)
+      .when(groups.length > 1, (el) => el.child(div().text_size(12).text_color(t.muted).child(name)))
+      .children(ms));
+  }
+
+  meter(id, label, w) {
+    const t = theme();
+    const pct = Math.round(w.utilization);
+    const p = w.resetsAt ? pace(label, w, this.now) : null;
+    const ahead = p && p.ahead >= 1 ? Math.round(p.ahead) : 0;
+    // At a steady rate any lead on even pace runs out before the reset, so red waits for a big lead.
+    const color = pct >= 90 || ahead >= 15 ? t.ansi1 : pct >= 70 || ahead ? t.blocked : null;
+    let tip = w.resetsAt ? `${label} window, resets in ${until(w.resetsAt, this.now)}` : `${label} window`;
+    if (p) {
+      tip += `\nEven pace for now: ${Math.round(p.expected)}%`;
+      tip += ahead ? `, you're ${ahead}% ahead` : `, you're ${Math.round(-p.ahead)}% under`;
+      if (ahead && p.short) tip += `\nAt this rate you run out in ${until(new Date(this.now + p.runsOutIn).toISOString(), this.now)}`;
+    }
+    const W = 64;
+    const mono = (el) => el.font_family("JetBrains Mono").text_size(12);
+    return h_flex().id(`meter-${id}`).gap(8).items_center().tooltip(tip)
+      .child(mono(div()).text_color(t.dim).child(label))
+      .child(div().relative().w(W).h(4).rounded(2).bg(t.border)
+        .child(div().absolute().left(0).top(0).h(4).rounded(2).w(Math.round((Math.min(pct, 100) / 100) * W)).bg(color ?? t.muted))
+        .when(Boolean(p), (el) => el.child(div().absolute().top(-3).h(10).w(1).left(Math.round((Math.min(p.expected, 100) / 100) * W)).bg(t.foreground))))
+      .child(mono(div()).text_color(color ?? t.foreground).child(`${pct}%`))
+      .when(ahead > 0, (el) => el.child(mono(div()).text_color(color ?? t.blocked).child(`+${ahead}`)))
+      .when(Boolean(w.resetsAt), (el) => el.child(mono(div()).text_color(t.dim).child(until(w.resetsAt, this.now))));
   }
 
   panel() {
@@ -822,6 +919,9 @@ export default class Kanbarn extends View {
     this.checkSeq = 0;
     this.confirmed = false; // Start pressed once over a warning
     this.status = null;
+    this.sandboxed = false;
+    this.broker = null; // `kanbarn status`, read when Sandbox is ticked: {claude, codex, github, aws} or {error}
+    this.awsProfile = null;
     this.lane = newLane();
     this.agentsList = [];
     this.agent = null;
@@ -856,6 +956,33 @@ export default class Kanbarn extends View {
     cx.spawn(async (cx) => {
       try { await loadRepos(); } catch (e) { this.repoError = String(e.message ?? e); }
       cx.notify();
+    });
+  }
+
+  toggleSandbox(cx) {
+    this.sandboxed = !this.sandboxed;
+    if (this.sandboxed) this.readBroker(cx);
+    cx.notify();
+  }
+
+  readBroker(cx) {
+    this.broker = null;
+    cx.spawn(async (cx) => {
+      try { this.broker = JSON.parse(await kanbarn(["status", "--json"])); } catch (e) { this.broker = { error: String(e.message ?? e) }; }
+      cx.notify();
+    });
+  }
+
+  // Signs the broker in, in a terminal shown beside the board: Claude's sign-in asks you to paste a code back.
+  signIn(kind, cx) {
+    cx.spawn(async () => {
+      try {
+        const tab = await kanbarnInTab(["login", kind], `Sign in to ${kind} for sandboxes`);
+        closeOverlay(props().overlay);
+        run("tab.select", { id: tab });
+        run("layout.show", { id: "side" });
+        setShared(OPEN, tab);
+      } catch (e) { report("Couldn't start the sign-in")(e); }
     });
   }
 
@@ -909,9 +1036,22 @@ export default class Kanbarn extends View {
             await cloneInto(repo, folder);
           }
         }
-        // A column's own space, unless the folder was changed to somewhere else.
-        const space = this.space && tildify(folder) === this.spaceFolder?.replace(/\/+$/, "") ? this.space : undefined;
-        await startSession({ folder, name, argv: this.agent?.run ?? ["claude"], lane: bySpace() ? null : this.lane, space });
+        const lane = bySpace() ? null : this.lane;
+        if (this.sandboxed) {
+          this.status = "Starting the sandbox…";
+          cx.notify();
+          // The first one builds the sandbox image, which takes a few minutes.
+          const args = ["sandbox", "create", "--dir", folder, "--agent", this.agent?.key === "codex" ? "codex" : "claude", "--json", ...(this.awsProfile ? ["--aws-profile", this.awsProfile] : [])];
+          const box = JSON.parse(await kanbarn(args, 30 * 60_000));
+          const r = await exec("herdr-app", ["do", "space.new", JSON.stringify({ machine: box.machine, folder, argv: box.argv, focus: false, ...(name && { tab: name }) })]);
+          const out = JSON.parse(r.stdout || "{}");
+          if (r.code !== 0 || out.error) throw new Error(`The sandbox is ready but its session didn't start: ${out.error || r.stderr.trim()}`);
+          if (out.tab && lane) moveTo(out.tab, lane);
+        } else {
+          // A column's own space, unless the folder was changed to somewhere else.
+          const space = this.space && tildify(folder) === this.spaceFolder?.replace(/\/+$/, "") ? this.space : undefined;
+          await startSession({ folder, name, argv: this.agent?.run ?? ["claude"], lane, space });
+        }
         setShared(LAST_FOLDER, folder);
         closeOverlay(props().overlay);
       } catch (e) {
@@ -955,12 +1095,49 @@ export default class Kanbarn extends View {
         : "A folder that already has a space gets a new tab there; otherwise a new space.")))
       .when(this.agentsList.length > 1, (el) => el.child(label("Assistant"))
         .child(h_flex().gap(8).children(this.agentsList.map((a) => choice(`agent-${a.key}`, a.name, this.agent?.key === a.key, () => { this.agent = a; })))))
+      .child(label("Where it runs"))
+      .child(h_flex().gap(8)
+        .child(choice("run-host", "On this computer", !this.sandboxed, () => { if (this.sandboxed) this.sandboxed = false; }))
+        .child(h_flex().id("run-sandbox").h(28).px(10).items_center().rounded(7).border(1)
+          .border_color(this.sandboxed ? t.accent : t.input).bg(this.sandboxed ? t.selected : t.raised).text_size(12.5).text_color(t.foreground)
+          .cursor_pointer().on_click((_e, cx) => { if (!this.sandboxed) this.toggleSandbox(cx); }).child("In a sandbox")))
+      .when(this.sandboxed, (el) => el.child(this.sandboxNotes()))
       .when(!bySpace(), (el) => el.child(label("Lane"))
         .child(h_flex().flex_wrap().gap(8).children(lanes().map((l) => choice(`lane-${l.id}`, l.name, this.lane === l.id, () => { this.lane = l.id; })))))
       .when(Boolean(this.error), (el) => el.child(div().pt(12).text_size(12).text_color(t.ansi1).child(this.error)))
       .child(h_flex().pt(20).gap(8).justify_end()
         .child(this.button("new-cancel", "Cancel", false, () => closeOverlay(p.overlay)))
         .child(this.button("new-create", this.status ?? (this.busy ? "Starting…" : this.confirmed ? "Start anyway" : "Start"), true, (cx) => this.create(cx))));
+  }
+
+  // What a sandbox is, and what it will be able to use: the broker's sign-ins, and an AWS profile if you pick one.
+  sandboxNotes() {
+    const t = theme();
+    const b = this.broker;
+    const line = (id, text, color = t.dim) => div().id(id).text_size(11.5).text_color(color).child(text);
+    const box = v_flex().pt(8).gap(5)
+      .child(line("sbx-what", "A Docker container that sees only this folder. The assistant can do what it likes in there without reaching the rest of your computer. It ends when its last session in this space ends."));
+    if (!b) return box.child(line("sbx-wait", "Checking the broker's sign-ins…"));
+    if (b.error) return box.child(line("sbx-err", `Kanbarn's server isn't set up: ${b.error}`, t.ansi1));
+    const agent = this.agent?.key === "codex" ? "codex" : "claude";
+    const who = { claude: "Claude", codex: "ChatGPT", github: "GitHub" };
+    const row = (kind, ok, okText, missing) => h_flex().gap(8).items_center()
+      .child(div().w(7).h(7).rounded(4).flex_none().bg(ok ? t.done : t.blocked))
+      .child(div().flex_1().text_size(11.5).text_color(ok ? t.dim : t.foreground).child(ok ? okText : missing))
+      .when(!ok, (el) => el.child(this.button(`sbx-sign-${kind}`, "Sign in…", false, (cx) => this.signIn(kind, cx))));
+    const a = b[agent];
+    box.child(div().pt(2).text_size(11.5).text_color(t.muted).child("It signs in through Kanbarn's broker, never your own logins:"))
+      .child(row(agent, a?.signedIn, `${who[agent]}: ${a?.email ?? "signed in"}`, `${who[agent]}: not signed in yet. The sandbox's ${who[agent]} would ask you to log in inside it.`))
+      .child(row("github", b.github?.signedIn, `GitHub: ${b.github?.login ?? "signed in"} (git push and gh work in there)`, "GitHub: not signed in, so git push and gh won't work in there."));
+    const profiles = b.aws?.profiles ?? [];
+    if (profiles.length) {
+      const pick = (id, text, value) => h_flex().id(id).h(24).px(8).items_center().rounded(6).border(1)
+        .border_color(this.awsProfile === value ? t.accent : t.input).bg(this.awsProfile === value ? t.selected : t.raised)
+        .text_size(11.5).text_color(t.foreground).cursor_pointer().on_click((_e, cx) => { this.awsProfile = value; cx.notify(); }).child(text);
+      box.child(div().pt(2).text_size(11.5).text_color(t.muted).child("AWS: short-lived keys for one of your profiles, or none:"))
+        .child(h_flex().flex_wrap().gap(6).child(pick("aws-none", "None", null)).children(profiles.map((p) => pick(`aws-${p}`, p, p))));
+    }
+    return box;
   }
 
   repoList() {

@@ -13,4 +13,10 @@ foreach ($f in Get-ChildItem (Join-Path $here "mods\kanbarn") -File) {
   $dest = Join-Path $mod $f.Name
   if (-not (Test-Path $dest) -or (Get-FileHash $f.FullName).Hash -ne (Get-FileHash $dest).Hash) { Copy-Item $f.FullName $dest -Force }
 }
+# The board starts Kanbarn's local server (the PR reviewer, and the broker for sandboxes) from this checkout.
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw "Kanbarn's server needs Node.js 20 or later." }
+Push-Location (Join-Path $here "server"); try { npm install --omit=dev --no-fund --no-audit --loglevel=error } finally { Pop-Location }
+$json = (@{ root = ($here -replace '\\', '/') } | ConvertTo-Json -Compress)
+$cfg = Join-Path $mod "kanbarn.json"
+if (-not (Test-Path $cfg) -or (Get-Content $cfg -Raw).Trim() -ne $json) { Set-Content -Path $cfg -Value $json -NoNewline }
 Write-Host "Installed into $app. Press Ctrl+Shift+L in Herdr until the Kanbarn board shows."

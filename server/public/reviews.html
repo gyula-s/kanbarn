@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reviews · Kanbarn</title>
+  <meta name="theme-color" content="#0e1014">
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    main { max-width: 860px; margin: 0 auto; padding: 28px 20px 60px; }
+    h1 { font-size: 20px; margin: 0 0 18px; }
+    h2 { font-size: 14px; color: var(--fg-2); margin: 28px 0 8px; font-weight: 600; }
+    form { display: flex; gap: 8px; }
+    form input { flex: 1; font: inherit; padding: 8px 10px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--raise); color: var(--fg); }
+    .hint { color: var(--fg-3); font-size: 12.5px; margin-top: 6px; }
+    .error { color: var(--danger); font-size: 13px; margin-top: 6px; }
+    ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+    li + li { border-top: 1px solid var(--line); }
+    li a { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 14px; color: inherit; text-decoration: none; }
+    li a:hover { background: var(--hover); }
+    .title { font-weight: 500; }
+    .meta { grid-column: 1; color: var(--fg-3); font-size: 12.5px; font-family: var(--mono); }
+    .when { grid-row: 1 / span 2; grid-column: 2; align-self: center; color: var(--fg-3); font-size: 12.5px; }
+    .draft { color: var(--fg-3); font-size: 12px; margin-left: 6px; }
+    .empty { color: var(--fg-3); font-size: 13px; padding: 10px 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Reviews</h1>
+    <form id="open">
+      <input id="pr" placeholder="A GitHub PR link, or owner/repo#123" autocomplete="off" autofocus>
+      <button class="primary">Open</button>
+    </form>
+    <div class="hint">Opens it in Kanbarn's reviewer. It acts as you, through your own <code>gh</code> login.</div>
+    <div id="open-error" class="error" hidden></div>
+    <h2>Waiting for your review</h2>
+    <div id="waiting"><div class="empty">Loading…</div></div>
+    <h2>Your open pull requests</h2>
+    <div id="mine"><div class="empty">Loading…</div></div>
+  </main>
+  <script type="module" src="/reviews.js"></script>
+</body>
+</html>

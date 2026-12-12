@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Review · Kanbarn</title>
+  <meta name="theme-color" content="#0e1014">
+  <link id="hljs-theme" rel="stylesheet" href="/vendor/hljs/styles/github-dark.min.css">
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/review.css">
+</head>
+<body class="review-page">
+  <header class="topbar review-top">
+    <div class="pr-heading">
+      <div class="pr-title-row">
+        <h1 id="pr-title">Loading…</h1>
+        <button id="edit-title" class="ghost small" hidden>Edit</button>
+        <a id="pr-gh" class="gh-link" target="_blank" rel="noopener" title="Open on GitHub">GitHub ↗</a>
+      </div>
+      <form id="title-form" class="title-form" hidden>
+        <input name="title" maxlength="256" aria-label="Title">
+        <button class="primary">Save</button>
+        <button type="button" class="ghost" id="title-cancel">Cancel</button>
+      </form>
+      <div class="pr-sub"><span id="pr-state" class="pill"></span><span id="pr-sub"></span></div>
+    </div>
+    <span id="viewed-count" class="viewed-count"></span>
+    <select id="tone" title="How Claude talks to you, in the narrative and Ask Claude">
+      <option value="default">Tone: Default</option>
+      <option value="plain-english">Tone: Plain English</option>
+      <option value="expert">Tone: Expert</option>
+      <option value="custom">Tone: Custom…</option>
+    </select>
+    <input id="tone-custom" class="tone-custom" maxlength="200" placeholder="e.g. I'm new to React" hidden>
+    <button id="reload" class="ghost" title="Reload the PR from GitHub">↻</button>
+    <button id="finish" class="primary">Finish review</button>
+  </header>
+
+  <nav class="tabs">
+    <button data-tab="conversation">Conversation <span id="conv-count"></span></button>
+    <button data-tab="commits">Commits <span id="commits-count"></span></button>
+    <button data-tab="checks">Checks <span id="checks-count"></span></button>
+    <button data-tab="files" class="active">Files changed <span id="files-count"></span></button>
+  </nav>
+
+  <div id="error" class="review-error" hidden></div>
+  <div id="stale" class="review-stale" hidden>New commits were pushed. <button class="ghost small" id="stale-reload">Reload</button></div>
+
+  <div id="files-tab" class="review-body">
+    <aside class="file-tree">
+      <input id="file-filter" type="search" placeholder="Filter files">
+      <div class="tree-toggles">
+        <label class="toggle"><input id="hide-viewed" type="checkbox"> Hide viewed</label>
+        <label class="toggle"><input id="show-resolved" type="checkbox"> Show resolved threads</label>
+      </div>
+      <nav id="tree"></nav>
+    </aside>
+    <main id="diff" class="diff-pane">
+      <section id="narrative" class="narrative">
+        <button id="narrative-btn">Generate narrative</button>
+        <span class="hint">Claude groups the files into change areas and points out what to check.</span>
+      </section>
+      <div id="files"></div>
+    </main>
+  </div>
+
+  <div id="conversation-tab" class="review-body conversation" hidden>
+    <main class="conv-main">
+      <article id="pr-body" class="tl-comment"></article>
+      <div id="timeline" class="timeline"></div>
+      <section id="merge-box" class="merge-box"></section>
+      <form id="issue-comment" class="composer tl-composer">
+        <textarea name="body" rows="4" placeholder="Leave a comment (posts straight away)"></textarea>
+        <div class="composer-actions">
+          <span class="spacer"></span>
+          <button type="button" id="close-pr" hidden></button>
+          <button class="primary">Comment</button>
+        </div>
+      </form>
+    </main>
+    <aside class="conv-side">
+      <section class="side-box" data-list="reviewers"><h3>Reviewers</h3><div id="reviewers"></div></section>
+      <section class="side-box" data-list="assignees"><h3>Assignees</h3><div id="assignees"></div></section>
+      <section class="side-box" data-list="labels"><h3>Labels</h3><div id="labels"></div></section>
+      <section class="side-box" id="draft-box"></section>
+    </aside>
+  </div>
+
+  <div id="commits-tab" class="review-body commits-tab" hidden><main id="commits" class="commits-main"></main></div>
+
+  <div id="checks-tab" class="review-body checks-tab" hidden>
+    <aside id="check-list" class="check-list"></aside>
+    <main id="check-detail" class="check-detail"></main>
+  </div>
+
+  <dialog id="finish-dialog">
+    <form method="dialog" id="finish-form">
+      <h2>Finish your review</h2>
+      <div class="dlg-body">
+      <p id="finish-drafts" class="hint"></p>
+      <label class="field">Overall comment<textarea name="body" rows="5" placeholder="Optional for Approve"></textarea></label>
+      <fieldset class="verdicts">
+        <label><input type="radio" name="event" value="COMMENT" checked> <b>Comment</b> <span class="hint">feedback without approving</span></label>
+        <label><input type="radio" name="event" value="APPROVE"> <b>Approve</b> <span class="hint">good to merge</span></label>
+        <label><input type="radio" name="event" value="REQUEST_CHANGES"> <b>Request changes</b> <span class="hint">must be addressed first</span></label>
+      </fieldset>
+      <p id="own-pr" class="hint" hidden>This is your own PR. GitHub only lets you comment on it.</p>
+      <p id="finish-error" class="error"></p>
+      </div>
+      <div class="actions">
+        <button type="button" id="discard" class="danger">Discard drafts</button>
+        <span class="spacer"></span>
+        <button value="cancel" class="ghost">Not yet</button>
+        <button type="button" id="submit-review" class="primary">Submit review</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/review.js"></script>
+</body>
+</html>

@@ -1,1 +1,1 @@
-{ "place": "none" }
+{ "place": "none", "link_handlers": [{ "kind": "url", "pattern": "^https://github\\.com/[^/]+/[^/]+/pull/\\d+" }] }

@@ -37,3 +37,11 @@ const SECRET = loadSecret();
 
 // Derived rather than stored: stable across restarts, and useless once the sandbox's record is gone.
 export const sandboxKey = (id) => crypto.createHmac('sha256', SECRET).update(`broker:${id}`).digest('hex');
+
+// An error with the HTTP status to answer with.
+export class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}

@@ -1,3 +1,4 @@
 mods/*/gpui-kit.d.ts
 mods/*/jsconfig.json
 mods/*/.import.json
+node_modules/
