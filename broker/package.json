@@ -1,0 +1,8 @@
+{
+  "name": "kanbarn-broker",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "bin": { "kanbarn-broker": "bin/kanbarn-broker.js" },
+  "engines": { "node": ">=20" }
+}

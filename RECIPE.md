@@ -1,0 +1,111 @@
+# Kanbarn
+
+A kanban board of agent sessions. Every Herdr tab with a terminal is a card, sorted into lanes the person names and
+orders: each card shows its agent's status, the question it's waiting on, its branch and that branch's GitHub PR.
+Clicking a card slides its terminal in beside the board; the board stays in view.
+
+![Kanbarn](preview.png)
+
+## What you see
+
+- **Title bar** (46px, `chrome`, bottom border `border`, draggable): "Kanbarn" in 14px semibold, left of it room for
+  the macOS traffic lights (88px left padding on macOS, 16 elsewhere). Then live counts: a 7px `blocked` dot with
+  "N need(s) you" in `blocked`, and a spinner with "N working" in `muted`. On the right, a primary **New session**
+  button (28px tall, `solid` fill, `solid_foreground` text, 7px radius).
+- **Board** (`canvas` background, scrolls sideways): lanes 300px wide with 1px `border` dividers. Each lane's header
+  (22px): its name in 13px semibold, a count pill (`raised`, 11px `muted`), "new sessions" in 10.5px `dim` on the
+  lane new sessions start in, and a **⋯** at the right. After the last lane, a 180px column with "+ Add lane" in
+  12.5px `muted`.
+- **Cards** (`surface`, 1px `border`, 8px radius, 11×9 padding, 8px apart; `raised` when blocked; `accent` border
+  when it's the open one):
+  1. An 8px status dot, the name (13.5px semibold, truncated) and a **⋯**.
+  2. The activity line, 12px: "Needs you · <question>" in `blocked`; a spinner and "Working · 12m" in `muted`;
+     "Finished" in `done`; "No agent · shell open" in `dim` for a tab without an agent. Idle shows nothing.
+  3. The branch in 11px JetBrains Mono `muted` ("⎇ feat/x").
+  4. The program's glyph (14px), a "⬢ machine" chip in `accent` when the tab's space is on another machine, and the
+     folder in 11px mono `dim`, with the home folder as `~`; clicking it shows the folder in Finder (or opens it).
+  5. Buttons, 22px tall, 1px `input` border on `raised`, 11.5px, wrapping: the PR ("● #159 open ↗", the dot open
+     `#53cf91`, draft `#8a898e`, merged `#a690e8`, closed `#e0707f`; not looked up on main/master), "GitHub ↗"
+     (the branch's page on GitHub, from the folder's `origin` remote) and "VS Code" (this machine only).
+- **Side panel** (hidden until a card opens; 900px, 420–1600, `background`): a 44px header with the session's name,
+  its folder, "Keeps running when closed", **Open in VS Code**, **Full screen** (hides the board and gives the panel
+  its width; **Exit full screen** puts the dragged width back) and **✕**; below it the tab's panes with 6px gaps,
+  6px radius, 1px `border` and a 1px `accent` focus border.
+- **Popups**: a card menu, a lane menu and the New session dialog (520px wide), all in `popover`.
+
+## How it behaves
+
+- **Status**: working shows a green spinner and how long; blocked pulses its dot (opacity 0.35↔1 over 1.2s) and
+  reads the question from the agent's screen; done is a `done` dot and "Finished"; idle is an `idle` dot.
+- **Open and close**: clicking a card selects its space and tab, shows the side panel and focuses its lead pane (the
+  agent's terminal, else the first). Clicking the board outside a card, Esc, or ✕ hides the panel. Nothing stops.
+- **Drag**: press on a card and move more than 6px to lift it (opacity 0.45). The lane under the pointer fills with
+  `hover`; the card under the pointer gets a 2px `accent` top border where the card will land. Releasing in a lane
+  places the card above that card, or at the lane's end. A drag never counts as a click.
+- **Card menu** (right-click or ⋯): Open, Rename… (Herdr's `prompt` mod running `tab.rename`), Open in VS Code,
+  Move to <each other lane>, End session… (a second click confirms; `tab.close` with `confirmed`).
+- **Lane menu** (⋯): Rename… (the name becomes an input in the header: Enter or clicking away saves, Esc cancels;
+  double-clicking the name does the same), Move left/right, Add a lane after this, Start new sessions here, Delete
+  lane… (second click confirms and says where its cards go: the lane before, or after for the first).
+- **New session**: Name, GitHub repo, Folder (with Browse…), Assistant (Claude or Codex, when both are installed),
+  Lane. The repo field lists the repos the person's `gh` login can reach as they type (name, "yours" or the owner,
+  "private"), accepts owner/name or any GitHub link, and a link pasted into Folder moves to it. With a repo, the
+  folder is checked as it's typed and again on Start:
+  - already a checkout of that repo: starts there, no clone;
+  - a checkout of another repo, or a folder with anything in it: refused, with "Use <folder> instead?";
+  - inside another checkout, or a folder whose name doesn't contain the repo's (or vice versa): Start becomes
+    "Start anyway";
+  - a repo the login can't see: refused.
+  Then `gh repo clone <repo> <folder>`: into the folder itself, never a subfolder. The session starts as a new tab
+  in the space that already has that folder, else a new space, and lands in the chosen lane.
+- **Options** (Settings → Look): Board columns *Lanes*/*Spaces*, Cards *Full*/*Compact*, Session panel width
+  *Drag*/*Narrow* (700px)/*Wide* (1250px). By space, each column is a Herdr space with its folder and machine under
+  its name, and a menu: New session here…, Rename…, Move left/right (`space.move`), Park/Unpark (parked spaces fold
+  into a 220px "Parked" column; click one to bring it back), Close space….
+
+## Built from
+
+- **Layout** `layouts/kanbarn.json`: root column (`titlebar: none`, `traffic_lights: [14, 15]`,
+  `theme: {light: paper, dark: graphite}`, `ui_font: Geist`, `movable: false`, the `options` above) holding
+  block `top` (46px, `window_drag`) and row `body`. `body` holds block `board` (`canvas`) and column `side` (hidden,
+  900px), which holds block `panel` (44px) and block `work` (`{tab: "active", pane: {...}}`).
+- **One mod**, `mods/kanbarn` (`mod.json`: `{"place": "none"}`), drawing every part from `props().part`: `top`,
+  `board`, `panel` in the layout; `menu`, `lane`, `space` as popups; `new` as a dialog. `repos.js` holds the GitHub
+  repo listing and folder checks. `spinner.svg` is the spinner.
+- **State** in `shared()`: `kanbarn.lanes` `[{id, name}]`, `kanbarn.newLane`, `kanbarn.cards` (tab → lane),
+  `kanbarn.order` (tab ids top to bottom), `kanbarn.open`, `kanbarn.editLane`, `kanbarn.parked`,
+  `kanbarn.lastFolder`, `kanbarn.full` (`{px}` while full screen), `kanbarn.repos` (`{at, login, list}`, 10 minutes).
+- **herdr**: `spaces`, `agents`, `panes`, `layout`, `layoutOptions`, `theme`, `shared`/`setShared`, `run`
+  (`space.select`, `tab.select`, `layout.show`/`hide`, `pane.focus`, `tab.close`, `space.move`, `space.close`),
+  `openOverlay`/`closeOverlay`, `exec`, `knownAgents`, `pickFolder`, `setAgentOrder`, `notify`,
+  `readTextFile`/`writeTextFile`, `window`, `home`, `appHome`, `checking`.
+- **Programs**: `gh pr list --head <branch> --state all` per card (at most once a minute; 200 kept), `gh api
+  user/repos` (paginated), `gh repo view`, `gh repo clone`, `git rev-parse`/`remote get-url`, `ls -A` (`dir /b` on
+  Windows), `hc read <terminal>` for blocked agents, `herdr-app do space.new|tab.new`, `git remote get-url origin` per folder (every 5 minutes; 200 kept), `code -n`, `open`/`xdg-open`/`cmd /c start`
+  for links and `open`/`xdg-open`/`explorer` for folders.
+
+## Watch out
+
+- A Herdr mod has no drag-and-drop for elements: build it from `on_mouse_down` on the card, `on_mouse_move` on lanes
+  and cards, `on_mouse_up` on the lane, and `on_window_mouse_move` on the board to cancel when the button is no
+  longer held (`pressed_button`). Swallow the click after a drag.
+- `herdr-app do <mod>.<command>` didn't reach the mod here; the import of `.import.json` is polled on the board's
+  5-second tick instead, claimed with `writeTextFile(file, "[]\n", text)` before anything starts.
+- `tab.new`/`space.new` return before `spaces()` lists the new space: remember spaces made earlier in a batch.
+- Herdr doesn't see edits made through a symlinked mod folder; copy the files in.
+- `space.move` counts from 1; use the space's position in `spaces()`.
+- Layout options can't change the theme; leave light, dark and accent to Herdr's own Theme settings.
+- Tabs can't move between spaces, so *Spaces* mode has no "Move to".
+- The repo checks run on this machine only, not on a sandbox machine.
+
+## Done when
+
+- Every tab with a terminal shows as a card in a lane; a new tab lands in the "new sessions" lane.
+- A blocked agent's card pulses and shows its question; a working one counts up its time.
+- Clicking a card shows its terminal beside the board with the keyboard in it; Esc hides it and the agent keeps going.
+- Dragging a card to another lane, and within one, keeps its place after Herdr restarts.
+- Adding, renaming, reordering and deleting lanes works, and a deleted lane's cards move to its neighbour.
+- A card on a branch with a PR shows its chip in the PR's state, and clicking it opens the PR.
+- New session with `owner/repo` and a new folder clones into that folder (no subfolder) and starts the agent there;
+  a folder with other files is refused.
+- `herdr-app check mods/kanbarn` passes for every part.

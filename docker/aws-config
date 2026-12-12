@@ -1,0 +1,4 @@
+# Used only by sessions started with an AWS profile (AWS_CONFIG_FILE). The broker hands
+# over this Mac's credentials for that profile; the region comes from AWS_REGION.
+[default]
+credential_process = kanbarn-cred aws

@@ -1,0 +1,15 @@
+#!/bin/sh
+# Usage: kanbarn-cred <github|claude|codex|aws>
+# Prints that credential as JSON from the Kanbarn broker, using this session's key.
+# On failure the broker's message goes to stderr, where the AWS CLI shows it.
+[ -n "$KANBARN_BROKER_URL" ] || { echo "kanbarn-cred: no broker in this session" >&2; exit 1; }
+if out=$(curl -s -m 20 --fail-with-body \
+  -H "Authorization: Bearer $KANBARN_BROKER_KEY" \
+  -H "X-Kanbarn-Sandbox: $KANBARN_SESSION" \
+  "$KANBARN_BROKER_URL/$1"); then
+  printf '%s\n' "$out"
+else
+  msg=$(printf '%s' "$out" | jq -r '.error // empty' 2>/dev/null)
+  printf 'kanbarn-cred: %s\n' "${msg:-the broker could not be reached}" >&2
+  exit 1
+fi

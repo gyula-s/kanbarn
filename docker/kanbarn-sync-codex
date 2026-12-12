@@ -1,0 +1,27 @@
+#!/bin/sh
+# Copies the broker's ChatGPT sign-in into this session's Codex home.
+#   --once  write auth.json, then exit (run at startup)
+#   (none)  keep running, re-syncing every 2 minutes. The broker refreshes the token daily,
+#           so the copy in here never gets old enough for Codex to refresh it itself, which
+#           would end the sign-in for the broker and every other session.
+set -u
+AUTH="$CODEX_HOME/auth.json"
+
+sync_auth() {
+  reply=$(kanbarn-cred codex 2>/dev/null) || return 1
+  new=$(printf '%s' "$reply" | jq -r '.auth.tokens.access_token // empty')
+  [ -n "$new" ] || return 1
+  current=$(jq -r '.tokens.access_token // empty' "$AUTH" 2>/dev/null)
+  [ "$new" = "$current" ] && return 0
+  mkdir -p "$CODEX_HOME"
+  printf '%s' "$reply" | jq '.auth' > "$AUTH.tmp" && chmod 600 "$AUTH.tmp" && mv "$AUTH.tmp" "$AUTH"
+}
+
+if [ "${1:-}" = --once ]; then
+  sync_auth
+  exit
+fi
+
+while sleep 120; do
+  sync_auth || true
+done

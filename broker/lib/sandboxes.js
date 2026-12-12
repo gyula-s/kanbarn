@@ -1,0 +1,164 @@
+// Sandboxes: one container each, from the sandbox image, with only its project folder mounted. Each is added
+// to herdr-core as a machine reached through `docker exec`, so Herdr runs its terminals inside it, and each
+// asks the broker for sign-ins with its own key. Records live in sandboxes.json; the server reads them on
+// every request, so removing one revokes its key at once.
+import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import * as aws from './aws.js';
+import { ensureImage } from './image.js';
+import { BROKER_HOME, BROKER_URL, DATA_DIR, RUN_DIR, childEnv, sandboxKey } from './paths.js';
+
+const FILE = path.join(DATA_DIR, 'sandboxes.json');
+// Shared by every sandbox, so Claude's settings, plugins and herdr-core's own install persist.
+const HOME_VOLUME = 'kanbarn-home';
+// herdr-core's state holds its identity, so each sandbox gets its own (an unnamed volume, gone with it):
+// shared, every sandbox after the first would answer as a copy of the first and hc would refuse it.
+const HC_STATE = '/home/node/.local/state/herdr-core';
+// Overwatch's Settings → Skills & tools, read-only, where Overwatch's own sandboxes find it.
+const SHARED_DIR = path.join(os.homedir(), '.overwatch', 'claude-shared');
+const SHARED_IN_CONTAINER = '/opt/kanbarn-shared';
+const ID = /^[0-9a-f]{8}$/;
+const AGENTS = ['claude', 'codex'];
+
+export const containerName = (id) => `kanbarn-${id}`;
+export const machineName = (id) => `sbx-${id}`;
+
+const fail = (message, status = 400) => Object.assign(new Error(message), { status });
+
+function cmd(file, args, { timeout = 30_000, input } = {}) {
+  return new Promise((resolve) => {
+    const child = execFile(file, args, { env: childEnv, timeout, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) =>
+      resolve({ ok: !err, stdout: String(stdout).trim(), stderr: String(stderr || err?.message || '').trim() }));
+    if (input != null) child.stdin.end(input);
+  });
+}
+
+function load() {
+  try {
+    return JSON.parse(fs.readFileSync(FILE, 'utf8'));
+  } catch (err) {
+    if (err.code === 'ENOENT') return {};
+    throw err;
+  }
+}
+
+function save(records) {
+  const tmp = `${FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(records, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, FILE);
+}
+
+export const get = (id) => (ID.test(id) ? load()[id] ?? null : null);
+
+// Paths compared after resolving symlinks, so a link can't smuggle a folder past the check.
+const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+const within = (child, parent) => child === parent || child.startsWith(parent + path.sep);
+
+// The folder is the sandbox's whole view of this machine, so it must not hold any broker's sign-ins.
+function checkDir(dir) {
+  if (typeof dir !== 'string' || !path.isAbsolute(dir)) throw fail('Give the folder as an absolute path');
+  let stat;
+  try { stat = fs.statSync(dir); } catch { throw fail(`No such folder: ${dir}`); }
+  if (!stat.isDirectory()) throw fail(`Not a folder: ${dir}`);
+  const d = real(dir);
+  const home = real(os.homedir());
+  if (within(home, d)) throw fail('Refusing to mount your home folder, or a folder above it');
+  for (const secret of [DATA_DIR, BROKER_HOME, path.join(os.homedir(), '.overwatch')].map(real)) {
+    if (within(secret, d) || within(d, secret)) throw fail(`Refusing to mount ${dir}: it holds a broker's sign-ins`);
+  }
+  return d;
+}
+
+async function writeEnvFile(id, record) {
+  fs.mkdirSync(RUN_DIR, { recursive: true, mode: 0o700 });
+  const file = path.join(RUN_DIR, `${id}.env`);
+  const env = {
+    TERM: 'xterm-256color',
+    KANBARN_BROKER_URL: BROKER_URL,
+    KANBARN_SESSION: id,
+    KANBARN_BROKER_KEY: sandboxKey(id),
+    KANBARN_AGENT: record.agent,
+    ...(record.agent === 'codex' && { CODEX_HOME: `/home/node/.codex-sandboxes/${id}` }),
+    ...(record.awsProfile && await awsEnv(record.awsProfile)),
+  };
+  fs.writeFileSync(file, Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n') + '\n', { mode: 0o600 });
+  return file;
+}
+
+// Points the AWS CLI and SDKs at a config whose credential_process asks the broker.
+async function awsEnv(profile) {
+  const region = await aws.region(profile);
+  return {
+    AWS_CONFIG_FILE: '/usr/local/share/kanbarn/aws-config',
+    AWS_SHARED_CREDENTIALS_FILE: '/dev/null',
+    ...(region && { AWS_REGION: region, AWS_DEFAULT_REGION: region }),
+  };
+}
+
+// The entrypoint syncs the sign-ins and then execs `sleep`, so a running sleep means it's ready.
+async function waitReady(container) {
+  for (let i = 0; i < 60; i++) {
+    if ((await cmd('docker', ['exec', container, 'pgrep', '-x', 'sleep'], { timeout: 10_000 })).ok) return;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw fail('The sandbox started but its setup never finished', 500);
+}
+
+export async function create({ dir, agent = 'claude', awsProfile = null }) {
+  const folder = checkDir(dir);
+  if (!AGENTS.includes(agent)) throw fail(`Unknown assistant: ${agent}`);
+  if (awsProfile && !(await aws.checkProfile(awsProfile))) throw fail(`No AWS profile called ${awsProfile} on this machine`);
+  const image = await ensureImage({ verbose: true });
+  const id = crypto.randomBytes(4).toString('hex');
+  const record = { id, dir: folder, agent, awsProfile: awsProfile || null, createdAt: new Date().toISOString() };
+  // Saved before the container starts: its entrypoint asks the broker straight away.
+  save({ ...load(), [id]: record });
+  const container = containerName(id);
+  const machine = machineName(id);
+  try {
+    const envFile = await writeEnvFile(id, record);
+    const shared = fs.existsSync(SHARED_DIR);
+    const run = await cmd('docker', [
+      'run', '-d', '--init', '--name', container, '--label', 'kanbarn=sandbox',
+      '--add-host=host.docker.internal:host-gateway', '--env-file', envFile,
+      '-v', `${HOME_VOLUME}:/home/node`, '-v', HC_STATE,
+      ...(shared ? ['-v', `${SHARED_DIR}:${SHARED_IN_CONTAINER}:ro`] : []),
+      '-v', `${folder}:${folder}`, '-w', folder,
+      image, 'sleep', 'infinity',
+    ], { timeout: 60_000 });
+    if (!run.ok) throw fail(`docker run: ${run.stderr}`, 500);
+    await waitReady(container);
+    const add = await cmd('hc', ['machine', 'add', '--via', `docker exec -i ${container} sh -c`, '--name', machine, '--install', '--json'], { timeout: 5 * 60_000 });
+    if (!add.ok) throw fail(`hc machine add: ${add.stderr || add.stdout}`, 500);
+    const argv = agent === 'codex'
+      ? ['codex', '--no-alt-screen']
+      : ['claude', ...(shared ? ['--plugin-dir', `${SHARED_IN_CONTAINER}/plugin`] : [])];
+    return { ...record, container, machine, argv };
+  } catch (err) {
+    await remove(id).catch(() => {});
+    throw err;
+  }
+}
+
+// Forgets the machine, removes the container (ending everything in it) and revokes the key.
+export async function remove(id) {
+  if (!ID.test(id)) throw fail('Not a sandbox id');
+  await cmd('hc', ['machine', 'rm', machineName(id)], { timeout: 30_000 });
+  await cmd('docker', ['rm', '-f', '-v', containerName(id)], { timeout: 60_000 });
+  fs.rmSync(path.join(RUN_DIR, `${id}.env`), { force: true });
+  const records = load();
+  const existed = id in records;
+  delete records[id];
+  save(records);
+  if (!existed) throw fail(`No sandbox ${id}`, 404);
+}
+
+export async function list() {
+  const records = Object.values(load());
+  const ps = await cmd('docker', ['ps', '-a', '--filter', 'label=kanbarn=sandbox', '--format', '{{.Names}}\t{{.State}}'], { timeout: 15_000 });
+  const states = new Map(ps.ok ? ps.stdout.split('\n').filter(Boolean).map((l) => l.split('\t')) : []);
+  return records.map((r) => ({ ...r, container: containerName(r.id), machine: machineName(r.id), state: states.get(containerName(r.id)) ?? 'gone' }));
+}

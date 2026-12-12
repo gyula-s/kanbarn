@@ -1,0 +1,169 @@
+{
+  "id": "root",
+  "type": "column",
+  "titlebar": "none",
+  "traffic_lights": [
+    14,
+    15
+  ],
+  "theme": {
+    "light": "paper",
+    "dark": "graphite"
+  },
+  "ui_font": "Geist",
+  "movable": false,
+  "title": "Kanbarn",
+  "options": {
+    "columns": {
+      "kind": "choice",
+      "label": "Board columns",
+      "description": "Lanes: your own columns (a kanban board); drag cards between them. Spaces: one column per Herdr space (a folder).",
+      "default": "lanes",
+      "choices": [
+        {
+          "value": "lanes",
+          "label": "Lanes"
+        },
+        {
+          "value": "spaces",
+          "label": "Spaces"
+        }
+      ]
+    },
+    "cards": {
+      "kind": "choice",
+      "label": "Cards",
+      "description": "Compact leaves out the branch, PR and folder.",
+      "default": "full",
+      "choices": [
+        {
+          "value": "full",
+          "label": "Full"
+        },
+        {
+          "value": "compact",
+          "label": "Compact"
+        }
+      ]
+    },
+    "panel": {
+      "kind": "choice",
+      "label": "Session panel width",
+      "description": "Drag keeps the width you drag the divider to.",
+      "default": "drag",
+      "choices": [
+        {
+          "value": "drag",
+          "label": "Drag"
+        },
+        {
+          "value": "narrow",
+          "label": "Narrow"
+        },
+        {
+          "value": "wide",
+          "label": "Wide"
+        }
+      ],
+      "set": {
+        "narrow": {
+          "side": {
+            "size": {
+              "px": 700
+            }
+          }
+        },
+        "wide": {
+          "side": {
+            "size": {
+              "px": 1250
+            }
+          }
+        }
+      }
+    }
+  },
+  "children": [
+    {
+      "id": "top",
+      "type": "block",
+      "size": {
+        "px": 46
+      },
+      "window_drag": true,
+      "content": {
+        "mod": "kanbarn",
+        "props": {
+          "part": "top"
+        }
+      }
+    },
+    {
+      "id": "body",
+      "type": "row",
+      "divider": {
+        "width": 1,
+        "color": "border"
+      },
+      "children": [
+        {
+          "id": "board",
+          "type": "block",
+          "background": "canvas",
+          "content": {
+            "mod": "kanbarn",
+            "props": {
+              "part": "board"
+            }
+          }
+        },
+        {
+          "id": "side",
+          "type": "column",
+          "hidden": true,
+          "size": {
+            "px": 900
+          },
+          "min": 420,
+          "max": 1600,
+          "background": "background",
+          "children": [
+            {
+              "id": "panel",
+              "type": "block",
+              "size": {
+                "px": 44
+              },
+              "content": {
+                "mod": "kanbarn",
+                "props": {
+                  "part": "panel"
+                }
+              }
+            },
+            {
+              "id": "work",
+              "type": "block",
+              "content": {
+                "tab": "active",
+                "pane": {
+                  "gap": 6,
+                  "radius": 6,
+                  "border": {
+                    "width": 1,
+                    "color": "border"
+                  },
+                  "focus": {
+                    "width": 1,
+                    "color": "accent"
+                  },
+                  "lone": false
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
