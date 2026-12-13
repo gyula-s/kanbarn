@@ -23,7 +23,7 @@ kanbarn sandbox create --dir <folder> [--agent claude|codex] [--aws-profile <nam
 kanbarn sandbox ls [--json]
 kanbarn sandbox router           start the router that opens sandbox servers at http://<sandbox>-<port>.localhost:8800
 kanbarn sandbox rm <id>
-kanbarn doctor [--json]          check every part Kanbarn leans on, with the fix for anything wrong
+kanbarn doctor [--json] [--quick] check every part Kanbarn leans on, with the fix for anything wrong
 kanbarn routines [ls] [--json]   the routines: a command or prompt typed into a card's session on a schedule
 kanbarn routines add --name <n> --when "<cron>" --card <tab id> --prompt <text> [--card-name <n>] [--clear on|off]
 kanbarn routines edit <slug> [--name …] [--when …] [--card …] [--card-name …] [--prompt …] [--clear on|off] [--paused on|off]
@@ -173,13 +173,14 @@ try {
   else if (cmd === 'routines') await routinesCmd(rest[0]);
   else if (cmd === 'doctor') {
     const d = await import('../lib/doctor.js');
-    const checks = await d.run();
+    const checks = await d.run({ quick: rest.includes('--quick') });
     out(checks, d.format);
     // The board reads --json and draws the failures itself; a terminal (or a script) gets an exit code.
     if (!json && checks.some((c) => c.level === 'fail')) process.exitCode = 1;
   }
   else { console.log(USAGE); process.exitCode = cmd ? 1 : 0; }
-  if (cmd !== 'serve') process.exit(process.exitCode ?? 0);
+  // Exits once stdout has drained: piped output is written in pieces, and exiting at once cuts it off at 64 KiB.
+  if (cmd !== 'serve') process.stdout.write('', () => process.exit(process.exitCode ?? 0));
 } catch (err) {
   console.error(`kanbarn: ${err.message}`);
   process.exit(1);

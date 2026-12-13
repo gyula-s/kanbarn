@@ -3,10 +3,14 @@
 // keeps and runs (server/lib/routines.js); this side only asks it through the `kanbarn routines` command.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { checking, closeOverlay, props, theme } from "herdr";
+import { checking, closeOverlay, props, setShared, shared, theme } from "herdr";
 import { kanbarn } from "./local.js";
 
 const POLL_MS = 30_000;
+const IDLE_POLL_MS = 120_000; // with no routines, a file added by hand still shows within two minutes
+// The list, read by the board and shared with every part (the card menu, the dialog), so only the board polls.
+const LIST = "kanbarn.routines";
+export const routineList = () => shared(LIST) ?? null;
 export const PRESETS = [
   ["Every day 07:00", "0 7 * * *"],
   ["Weekdays 08:30", "30 8 * * 1-5"],
@@ -33,19 +37,34 @@ export function when(iso, now = Date.now()) {
 
 // ---- the list, as every part reads it ---------------------------------------------------------------------------
 
-/** Keeps `view.routines` (the `kanbarn routines --json` list) fresh while the view lives. */
-export function followRoutines(view, cx) {
-  view.routines = view.routines ?? null;
+/**
+ * Keeps the shared routine list fresh: the board polls (`poll`), other parts read what it has, and `fresh` reads it
+ * once on opening (the Routines dialog, which shouldn't show a list up to a poll old).
+ */
+export function followRoutines(view, cx, { poll = false, fresh = false } = {}) {
+  view.routinesError = null;
   view.reloadRoutines = (cx) => cx.spawn(async (cx) => {
-    try { view.routines = JSON.parse(await kanbarn(["routines", "--json"], 20_000)); view.routinesError = null; } catch (e) { view.routinesError = String(e.message ?? e); }
+    try { setShared(LIST, JSON.parse(await kanbarn(["routines", "--json"], 20_000))); view.routinesError = null; } catch (e) { view.routinesError = String(e.message ?? e); }
     cx.notify();
   });
   if (checking()) return;
-  view.reloadRoutines(cx);
-  cx.timer.every(POLL_MS, (cx) => view.reloadRoutines(cx));
+  if (poll) {
+    view.reloadRoutines(cx);
+    let last = Date.now();
+    cx.timer.every(POLL_MS, (cx) => {
+      if (!routineList()?.length && Date.now() - last < IDLE_POLL_MS) return;
+      last = Date.now();
+      view.reloadRoutines(cx);
+    });
+  } else if (fresh || routineList() === null) view.reloadRoutines(cx);
 }
 
-export const routinesOf = (view, tabId) => (view.routines ?? []).filter((r) => r.card === tabId);
+/** Reads the list into shared state now, for a part that just changed it (New session saving a routine). */
+export async function refreshRoutines() {
+  setShared(LIST, JSON.parse(await kanbarn(["routines", "--json"], 20_000)));
+}
+
+export const routinesOf = (_view, tabId) => (routineList() ?? []).filter((r) => r.card === tabId);
 
 /** The line on a card with a routine: what it runs and when next, amber while it waits, red when it's broken. */
 export function cardLine(view, s) {
@@ -109,12 +128,12 @@ export function initRoutinesDialog(view, cx, sessions) {
   view.form = null;
   view.handle = cx.focus_handle();
   const p = props() ?? {};
-  followRoutines(view, cx);
+  followRoutines(view, cx, { fresh: true });
   if (p.tab) {
     // Opened from a card: once the list is in, edit its routine, or start one for it.
     const s = sessions().find((x) => x.id === p.tab);
     const open = (cx) => {
-      if (view.routines === null && !view.routinesError) { cx.timer.after(200, open); return; }
+      if (routineList() === null && !view.routinesError) { cx.timer.after(200, open); return; }
       const r = routinesOf(view, p.tab)[0];
       openForm(view, cx, r ?? { card: p.tab, cardName: s?.name });
       cx.notify();
@@ -184,7 +203,7 @@ export function routinesDialog(view, ui) {
 function listView(view, ui) {
   const t = theme();
   const p = props() ?? {};
-  const list = view.routines;
+  const list = routineList();
   const names = new Map(ui.sessions().map((s) => [s.id, s.name]));
   const body = v_flex().id("routine-list").max_h(460).overflow_y_scrollbar().gap(8);
   if (list === null) body.child(div().text_size(12).text_color(view.routinesError ? t.ansi1 : t.dim).child(view.routinesError ?? "Loading…"));

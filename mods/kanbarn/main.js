@@ -8,7 +8,7 @@ import {
   closeOverlay, pickFolder, knownAgents, layout, checking, setAgentOrder, appHome, writeTextFile, notify, layoutOptions,
 } from "herdr";
 import { ensureServer, kanbarn, openPage, openReview, openUrl, prOf } from "./local.js";
-import { cardLine, followRoutines, initRoutinesDialog, initSchedule, routinesDialog, routinesOf, scheduleFields } from "./routines.js";
+import { cardLine, followRoutines, initRoutinesDialog, initSchedule, refreshRoutines, routinesDialog, routinesOf, scheduleFields } from "./routines.js";
 import { followHealth, healthChip, healthDialog } from "./doctor.js";
 import { NAMES, initSignins, read as readSignins, ready, signinsPanel } from "./signins.js";
 import { parseRepo, looksLikeUrl, repoName, cachedRepos, loadRepos, matchRepos, checkRepoFolder, cloneInto } from "./repos.js";
@@ -348,7 +348,7 @@ export default class Kanbarn extends View {
     this.handle = cx.focus_handle();
     this.drag = null; // {id, x, y, moved, lane, before}
     this.edit = null; // {id, input}
-    followRoutines(this, cx);
+    followRoutines(this, cx, { poll: true });
     if (checking()) return;
     // Routines run in Kanbarn's server, so it's started with the board rather than when Reviews first opens.
     cx.spawn(() => ensureServer().catch(() => { /* Health says why */ }));
@@ -1018,6 +1018,8 @@ export default class Kanbarn extends View {
           const cardName = name || folder.split(/[\\/]/).filter(Boolean).pop() || folder;
           try {
             await kanbarn(["routines", "add", "--name", cardName, "--when", routine.when, "--prompt", routine.prompt, "--card", started.tab, "--card-name", cardName, "--json"], 20_000);
+            // Shown on the new card at once, not at the board's next poll.
+            await refreshRoutines().catch(() => {});
           } catch (e) { report("The session started, but its routine wasn't saved")(e); }
         }
         setShared(LAST_FOLDER, folder);
