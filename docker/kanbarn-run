@@ -1,10 +1,12 @@
 #!/bin/sh
-# Runs a session's command in this sandbox: takes the broker's latest sign-ins first (one made a moment ago counts),
-# and trusts the folder for Claude, since it's the only one the sandbox can see. Claude is told the sandbox's note (how
-# to reach its servers from the browser); Codex reads it from its home's AGENTS.md.
-# herdr-core starts terminals with a clean environment, so the sandbox's settings (the broker, the note, AWS, Codex's
-# home) are taken from the container's first process, which has them from `docker run --env-file`.
-eval "$(jq -rRs 'split("\u0000")[] | capture("^(?<k>(KANBARN_[A-Z_]+|AWS_[A-Z_]+|CODEX_HOME|TERM))=(?<v>.*)$"; "s") | "export \(.k)=\(.v | @sh)"' /proc/1/environ 2>/dev/null)"
+# Runs a session's command in this sandbox: gives it the sandbox's settings, takes the broker's latest sign-ins (one
+# made a moment ago counts), and trusts the folder for Claude, since it's the only one the sandbox can see. Claude is
+# told the sandbox's note (how to reach its servers from the browser); Codex reads it from its home's AGENTS.md.
+set -u
+. /etc/profile.d/kanbarn-env.sh
+if [ -z "${KANBARN_BROKER_URL:-}" ]; then
+  echo "kanbarn: this sandbox's settings are missing, so it can't sign in or say where its servers open. Start a new sandbox." >&2
+fi
 kanbarn-sync --once
 CONFIG="$HOME/.claude.json"
 if [ "${1:-}" = claude ] && [ -f "$CONFIG" ]; then
