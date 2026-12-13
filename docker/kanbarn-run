@@ -1,10 +1,14 @@
 #!/bin/sh
 # Runs a session's command in this sandbox: takes the broker's latest sign-ins first (one made a moment ago counts),
-# and trusts the folder for Claude, since it's the only one the sandbox can see.
+# and trusts the folder for Claude, since it's the only one the sandbox can see. Claude is told the sandbox's note (how
+# to reach its servers from the browser); Codex reads it from its home's AGENTS.md.
 kanbarn-sync --once
 CONFIG="$HOME/.claude.json"
 if [ "${1:-}" = claude ] && [ -f "$CONFIG" ]; then
   jq --arg d "$PWD" '.projects[$d] = ((.projects[$d] // {}) + {hasTrustDialogAccepted: true})' "$CONFIG" > "$CONFIG.run" &&
     chmod 600 "$CONFIG.run" && mv "$CONFIG.run" "$CONFIG"
+fi
+if [ "${1:-}" = claude ] && [ -n "${KANBARN_SESSION_NOTE:-}" ]; then
+  set -- "$@" --append-system-prompt "$KANBARN_SESSION_NOTE"
 fi
 exec "$@"

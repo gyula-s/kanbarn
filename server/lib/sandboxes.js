@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as aws from './aws.js';
 import { ensureImage } from './image.js';
+import * as router from './router.js';
 import { BROKER_HOME, BROKER_URL, DATA_DIR, RUN_DIR, childEnv, sandboxKey } from './paths.js';
 
 const FILE = path.join(DATA_DIR, 'sandboxes.json');
@@ -26,6 +27,21 @@ const AGENTS = ['claude', 'codex'];
 
 export const containerName = (id) => `kanbarn-${id}`;
 export const machineName = (id) => `sbx-${id}`;
+
+// The sandbox's name on the network, and in its browser address: the folder's name, made DNS-safe, unless another
+// sandbox has it. Short enough that "<slug>-<port>" fits in one DNS label (63).
+function pickSlug(folder, id, records) {
+  const base = path.basename(folder).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
+  const name = !base || base.startsWith('kanbarn') ? `sandbox-${id}` : base;
+  const taken = new Set(Object.values(records).map((r) => r.slug));
+  return taken.has(name) ? `${name}-${id}` : name;
+}
+
+// What the assistant inside is told, so it starts servers the browser can reach and gives the right address.
+const sessionNote = (slug) => `This sandbox's servers can be opened in the user's browser at ${router.urlPattern(slug)}`
+  + ' (for example a dev server on 5173 is at ' + router.urlPattern(slug).replace('<port>', '5173') + ').'
+  + ' Bind servers to 0.0.0.0, not localhost (for Vite: --host 0.0.0.0), or they cannot be reached from outside.'
+  + ' Give the user that address rather than localhost, which on their computer is not this sandbox.';
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 
@@ -84,6 +100,9 @@ async function writeEnvFile(id, record) {
     KANBARN_SESSION: id,
     KANBARN_BROKER_KEY: sandboxKey(id),
     KANBARN_AGENT: record.agent,
+    KANBARN_SLUG: record.slug,
+    KANBARN_PREVIEW_URL: router.urlPattern(record.slug),
+    KANBARN_SESSION_NOTE: sessionNote(record.slug),
     ...(record.agent === 'codex' && { CODEX_HOME: `/home/node/.codex-sandboxes/${id}` }),
     ...(record.awsProfile && await awsEnv(record.awsProfile)),
   };
@@ -116,16 +135,20 @@ export async function create({ dir, agent = 'claude', awsProfile = null }) {
   if (awsProfile && !(await aws.checkProfile(awsProfile))) throw fail(`No AWS profile called ${awsProfile} on this machine`);
   const image = await ensureImage({ verbose: true });
   const id = crypto.randomBytes(4).toString('hex');
-  const record = { id, dir: folder, agent, awsProfile: awsProfile || null, createdAt: new Date().toISOString() };
+  const records = load();
+  const slug = pickSlug(folder, id, records);
+  const record = { id, slug, dir: folder, agent, awsProfile: awsProfile || null, createdAt: new Date().toISOString() };
   // Saved before the container starts: its entrypoint asks the broker straight away.
-  save({ ...load(), [id]: record });
+  save({ ...records, [id]: record });
   const container = containerName(id);
   const machine = machineName(id);
   try {
     const envFile = await writeEnvFile(id, record);
     const shared = fs.existsSync(SHARED_DIR) ? real(SHARED_DIR) : null;
+    await router.ensureNetwork();
     const run = await cmd('docker', [
       'run', '-d', '--init', '--name', container, '--label', 'kanbarn=sandbox',
+      '--network', router.NETWORK, '--network-alias', slug,
       '--add-host=host.docker.internal:host-gateway', '--env-file', envFile,
       '-v', `${HOME_VOLUME}:/home/node`, '-v', HC_STATE,
       ...(shared ? ['-v', `${shared}:${SHARED_IN_CONTAINER}:ro`] : []),
@@ -133,6 +156,7 @@ export async function create({ dir, agent = 'claude', awsProfile = null }) {
       image, 'sleep', 'infinity',
     ], { timeout: 60_000 });
     if (!run.ok) throw fail(`docker run: ${run.stderr}`, 500);
+    const routing = router.ensureRouter().catch((err) => `The sandbox router didn't start: ${err.message}`);
     await waitReady(container);
     const add = await cmd('hc', ['machine', 'add', '--via', `docker exec -i ${container} sh -c`, '--name', machine, '--install', '--json'], { timeout: 5 * 60_000 });
     if (!add.ok) throw fail(`hc machine add: ${add.stderr || add.stdout}`, 500);
@@ -140,7 +164,8 @@ export async function create({ dir, agent = 'claude', awsProfile = null }) {
     const argv = ['kanbarn-run', ...(agent === 'codex'
       ? ['codex', '--no-alt-screen']
       : ['claude', ...(shared ? ['--plugin-dir', `${SHARED_IN_CONTAINER}/plugin`] : [])])];
-    return { ...record, container, machine, argv };
+    const warning = await routing;
+    return { ...record, container, machine, argv, url: router.urlPattern(slug), ...(warning && { warning }) };
   } catch (err) {
     await remove(id).catch(() => {});
     throw err;
@@ -164,5 +189,25 @@ export async function list() {
   const records = Object.values(load());
   const ps = await cmd('docker', ['ps', '-a', '--filter', 'label=kanbarn=sandbox', '--format', '{{.Names}}\t{{.State}}'], { timeout: 15_000 });
   const states = new Map(ps.ok ? ps.stdout.split('\n').filter(Boolean).map((l) => l.split('\t')) : []);
-  return records.map((r) => ({ ...r, container: containerName(r.id), machine: machineName(r.id), state: states.get(containerName(r.id)) ?? 'gone' }));
+  return records.map((r) => ({
+    ...r, container: containerName(r.id), machine: machineName(r.id), state: states.get(containerName(r.id)) ?? 'gone',
+    ...(r.slug && { url: router.urlPattern(r.slug) }),
+  }));
+}
+
+// Starts the router, and puts sandboxes made before it on its network under a name, running ones at once. Returns
+// why the router isn't up, or null.
+export async function ensureRouting() {
+  const warning = await router.ensureRouter();
+  const records = load();
+  for (const r of Object.values(records)) {
+    if (r.slug) continue;
+    r.slug = pickSlug(r.dir, r.id, records);
+    if (!(await router.connect(containerName(r.id), r.slug))) delete r.slug;
+  }
+  // Merged into the latest records, so one created or removed meanwhile isn't undone.
+  const now = load();
+  for (const r of Object.values(records)) if (r.slug && now[r.id] && !now[r.id].slug) now[r.id].slug = r.slug;
+  save(now);
+  return warning;
 }
