@@ -8,6 +8,7 @@ import {
   closeOverlay, pickFolder, knownAgents, layout, checking, setAgentOrder, appHome, writeTextFile, notify, layoutOptions,
 } from "herdr";
 import { kanbarn, openPage, openReview, openUrl, prOf } from "./local.js";
+import { chatPane, initChat } from "./chat.js";
 import { NAMES, initSignins, read as readSignins, ready, signinsPanel } from "./signins.js";
 import { parseRepo, looksLikeUrl, repoName, cachedRepos, loadRepos, matchRepos, checkRepoFolder, cloneInto } from "./repos.js";
 
@@ -111,6 +112,15 @@ function sessions() {
     }
   }
   return out;
+}
+
+// Spike: the read-only chat pane beside a session's terminal (chat.js).
+const chatOf = (s) => panes().find((p) => p.tab === s.id && p.mod === MOD) ?? null;
+function toggleChat(s) {
+  const open = chatOf(s);
+  if (open) return run("pane.close", { pane: open.pane });
+  run("pane.split", { pane: s.pane.pane, direction: "right", mod: MOD,
+    props: { part: "chat", terminal: s.pane.terminal, cwd: s.cwd, machine: s.space.machine ?? null } });
 }
 
 function lanes() {
@@ -292,6 +302,7 @@ export default class Kanbarn extends View {
     else if (this.part === "new") this.initNew(cx);
     else if (this.part === "top") this.initTop(cx);
     else if (this.part === "signins") { this.handle = cx.focus_handle(); initSignins(this, cx, () => true); }
+    else if (this.part === "chat") initChat(this, cx, _props ?? props() ?? {});
     else cx.timer.every(30_000, (cx) => { this.now = Date.now(); cx.notify(); });
   }
 
@@ -310,6 +321,7 @@ export default class Kanbarn extends View {
   render(cx) {
     if (this.part === "top") return this.top();
     if (this.part === "signins") return this.signinsDialog();
+    if (this.part === "chat") return chatPane(this);
     if (this.part === "board") return this.board();
     if (this.part === "panel") return this.panel();
     if (this.part === "menu") return this.menu();
@@ -813,6 +825,7 @@ export default class Kanbarn extends View {
       .when(!s?.cwd, (el) => el.child(div().flex_1()))
       .child(div().flex_none().text_size(11.5).text_color(t.dim).child("Keeps running when closed"))
       .when(Boolean(s?.cwd) && !s?.space.machine, (el) => el.child(noDrag(this.button("panel-code", "Open in VS Code", false, () => exec("code", ["-n", s.cwd])))))
+      .when(s?.program?.key === "claude" || s?.agent?.app === "claude-code", (el) => el.child(noDrag(this.button("panel-chat", chatOf(s) ? "Hide chat" : "Chat", false, () => toggleChat(s)))))
       .child(noDrag(this.button("panel-full", shared(FULL) ? "Exit full screen" : "Full screen", false, () => setFull(!shared(FULL)))))
       .child(noDrag(this.button("panel-close", "✕", false, () => closeSession())));
   }
