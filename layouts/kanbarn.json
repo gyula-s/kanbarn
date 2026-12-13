@@ -16,6 +16,7 @@
     "kanbarn"
   ],
   "title": "Kanbarn",
+  "preview": "layouts/kanbarn.svg",
   "options": {
     "columns": {
       "kind": "choice",

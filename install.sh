@@ -8,6 +8,7 @@ app=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
 for p in "$app/layouts/kanbarn.json" "$app/mods/kanbarn"; do [ -L "$p" ] && rm "$p"; done
 mkdir -p "$app/layouts" "$app/mods/kanbarn"
 cp "$here/layouts/kanbarn.json" "$app/layouts/kanbarn.json"
+cmp -s "$here/layouts/kanbarn.svg" "$app/layouts/kanbarn.svg" || cp "$here/layouts/kanbarn.svg" "$app/layouts/kanbarn.svg"
 # Only the files that changed, so Herdr reloads once. .import.json and the type files are Herdr's, not ours.
 if command -v rsync >/dev/null 2>&1; then
   rsync -a --checksum --exclude '.import.json' --exclude 'gpui-kit.d.ts' --exclude 'jsconfig.json' --exclude 'kanbarn.json' \

@@ -81,7 +81,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 
 ## Built from
 
-- **Layout** `layouts/kanbarn.json`: root column (`titlebar: none`, `traffic_lights: [14, 15]`,
+- **Layout** `layouts/kanbarn.json`: root column (`preview: layouts/kanbarn.svg`, the 144×92 picture Settings shows; `titlebar: none`, `traffic_lights: [14, 15]`,
   `theme: {light: paper, dark: graphite}`, `ui_font: Geist`, `movable: false`, the `options` above) holding
   block `top` (46px, `window_drag`) and row `body`. `body` holds block `board` (`canvas`) and column `side` (hidden,
   900px), which holds block `panel` (44px) and block `work` (`{tab: "active", pane: {...}}`).

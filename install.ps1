@@ -7,6 +7,7 @@ if (-not (Test-Path $app)) { throw "No Herdr app folder at ${app}: install and o
 $mod = Join-Path $app "mods\kanbarn"
 New-Item -ItemType Directory -Force -Path (Join-Path $app "layouts"), $mod | Out-Null
 Copy-Item (Join-Path $here "layouts\kanbarn.json") (Join-Path $app "layouts\kanbarn.json") -Force
+Copy-Item (Join-Path $here "layouts\kanbarn.svg") (Join-Path $app "layouts\kanbarn.svg") -Force
 # Only the files that changed, so Herdr reloads once. The type files are Herdr's, not ours.
 foreach ($f in Get-ChildItem (Join-Path $here "mods\kanbarn") -File) {
   if ($f.Name -in "gpui-kit.d.ts", "jsconfig.json", ".import.json") { continue }

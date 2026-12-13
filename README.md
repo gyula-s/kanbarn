@@ -40,7 +40,7 @@ Then press **Ctrl+Shift+L** in Herdr until the Kanbarn board shows, or pick it i
 layout stays as it was, and Ctrl+Shift+L switches back.
 
 - **Update:** `git pull`, then run the installer again.
-- **Remove:** delete `layouts/kanbarn.json` and `mods/kanbarn/` from Herdr's folder, stop the server with
+- **Remove:** delete `layouts/kanbarn.json`, `layouts/kanbarn.svg` and `mods/kanbarn/` from Herdr's folder, stop the server with
   `hc kill kanbarn-server`, and delete `~/.kanbarn` (sandbox records and the broker's sign-ins).
 - **Herdr's folder** is `~/.config/herdr-app`, or `$HERDR_APP_HOME` when that's set. The installers copy into it
   rather than link: Herdr reloads what changes in its own folder, but doesn't see edits made through a link.
