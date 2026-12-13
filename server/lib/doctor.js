@@ -1,11 +1,13 @@
 // `kanbarn doctor`: checks each part Kanbarn leans on and says what fixes anything wrong. A check is
-// {id, group, title, level: ok|warn|fail|off, detail, fix}: `fail` breaks the board or a feature you use, `warn` is
-// worth fixing, `off` is an optional part that isn't set up (sandboxes without Docker, say).
+// {id, group, title, level: ok|warn|fail|off, detail, fix, hint}: `fail` breaks the board or a feature you use, `warn`
+// is worth fixing, `off` is an optional part that isn't set up (sandboxes without Docker, say). `fix` is only ever a
+// command to paste in a terminal (the board offers to copy it); advice in words goes in `hint`.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { codeFingerprint } from './fingerprint.js';
 import { DATA_DIR, PORT, childEnv } from './paths.js';
 
 const SERVER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -16,7 +18,7 @@ const NOT_COPIED = new Set(['.import.json', 'gpui-kit.d.ts', 'jsconfig.json', 'k
 
 const WINDOWS = process.platform === 'win32';
 // The installer for this platform, as a fix to copy.
-const INSTALL = WINDOWS ? `cd "${ROOT}"; .\\install.ps1` : `cd ${ROOT} && ./install.sh`;
+const INSTALL = WINDOWS ? `cd "${ROOT}"; .\\install.ps1` : `cd "${ROOT}" && ./install.sh`;
 
 // On Windows npm's and VS Code's commands are .cmd shims, which only a shell runs. The arguments are always this
 // file's own constants, never anything typed, so the shell has nothing to misread.
@@ -29,14 +31,17 @@ function sh(cmd, args, timeout = 10_000) {
 }
 
 const ok = (detail) => ({ level: 'ok', detail });
-const warn = (detail, fix) => ({ level: 'warn', detail, fix });
-const fail = (detail, fix) => ({ level: 'fail', detail, fix });
-const off = (detail, fix) => ({ level: 'off', detail, fix });
+const problem = (level) => (detail, fix = null, hint = null) => ({ level, detail, ...(fix && { fix }), ...(hint && { hint }) });
+const warn = problem('warn');
+const fail = problem('fail');
+const off = problem('off');
+const RESTART = 'hc kill kanbarn-server';
+const RESTARTS = 'The board starts it again, with the code as it is now'; // said with RESTART
 const firstLine = (s) => String(s).split('\n')[0];
 
 function node() {
   const major = Number(process.versions.node.split('.')[0]);
-  return major >= 20 ? ok(`Node.js ${process.versions.node}`) : fail(`Node.js ${process.versions.node} is too old`, 'Install Node.js 20 or later');
+  return major >= 20 ? ok(`Node.js ${process.versions.node}`) : fail(`Node.js ${process.versions.node} is too old`, null, 'Install Node.js 20 or later');
 }
 
 // The board starts the server from kanbarn.json's root; a moved or deleted checkout breaks it ("cannot run node").
@@ -52,7 +57,7 @@ function installed() {
     return fail(`The board runs Kanbarn from ${root}, which isn't there any more, so it can't run node`, INSTALL);
   }
   if (!fs.existsSync(path.join(root, 'server', 'node_modules'))) return fail(`${root}/server has no node_modules`, INSTALL);
-  if (path.resolve(root) !== ROOT) return warn(`The board runs Kanbarn from ${root}, not this checkout (${ROOT})`, `${INSTALL} (if this is the checkout you mean)`);
+  if (path.resolve(root) !== ROOT) return warn(`The board runs Kanbarn from ${root}, not this checkout (${ROOT})`, INSTALL, 'If this is the checkout you mean');
   return ok(`From ${root}`);
 }
 
@@ -75,7 +80,7 @@ function upToDate() {
 
 async function herdrCore() {
   const r = await sh('hc', ['server', 'status']);
-  if (r.missing) return fail("hc (Herdr's command line) isn't on the PATH", 'Open Herdr once; it installs hc');
+  if (r.missing) return fail("hc (Herdr's command line) isn't on the PATH", null, 'Open Herdr once; it installs hc');
   let s = null;
   try { s = JSON.parse(r.stdout); } catch { /* text */ }
   const detail = s?.version ? `Version ${s.version}, ${s.live ?? 0} terminals live` : firstLine(r.stdout) || 'Running';
@@ -85,20 +90,18 @@ async function herdrCore() {
 // The server keeps the code it started with: after an update it has to restart to pick up the new one.
 async function server() {
   let token;
-  try { token = fs.readFileSync(path.join(DATA_DIR, 'web-token'), 'utf8').trim(); } catch { return warn("Kanbarn's server hasn't run yet", 'Open the board; it starts the server'); }
+  try { token = fs.readFileSync(path.join(DATA_DIR, 'web-token'), 'utf8').trim(); } catch { return warn("Kanbarn's server hasn't run yet", null, 'Open the board; it starts the server'); }
   let health;
   try {
     const res = await fetch(`http://127.0.0.1:${PORT}/api/health`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5_000) });
     health = res.ok ? await res.json() : null;
-    if (res.status === 404) return warn('The running server is older than this checkout', 'hc kill kanbarn-server (the board starts it again)');
+    if (res.status === 404) return warn('The running server is older than this checkout', RESTART, RESTARTS);
   } catch {
-    return warn(`Kanbarn's server isn't running on 127.0.0.1:${PORT}, so routines don't run and Reviews and Sign-ins can't open`, 'Open the board, which starts it, or: hc kill kanbarn-server, then open the board');
+    return warn(`Kanbarn's server isn't running on 127.0.0.1:${PORT}, so routines don't run and Reviews and Sign-ins can't open`, RESTART, 'Open the board, which starts it. If it still says this, stop the old one with this and open the board again');
   }
   if (!health) return warn("Kanbarn's server answered oddly");
-  if (health.root && path.resolve(health.root) !== ROOT) return warn(`The running server is from ${health.root}`, 'hc kill kanbarn-server (the board starts it again from the installed checkout)');
-  const lib = path.join(SERVER, 'lib');
-  const newest = Math.max(...fs.readdirSync(lib).map((f) => fs.statSync(path.join(lib, f)).mtimeMs), fs.statSync(path.join(SERVER, 'bin', 'kanbarn.js')).mtimeMs);
-  if (newest > Date.parse(health.startedAt)) return warn('The running server started before its code last changed', 'hc kill kanbarn-server (the board starts it again)');
+  if (health.root && path.resolve(health.root) !== ROOT) return warn(`The running server is from ${health.root}`, RESTART, 'The board starts it again from the checkout it was installed from');
+  if (health.code !== codeFingerprint(SERVER)) return warn("The running server's code has changed since it started", RESTART, RESTARTS);
   return ok(`Running since ${new Date(health.startedAt).toLocaleString()}`);
 }
 
@@ -110,7 +113,7 @@ async function tool(cmd, args, name, missingLevel, fix) {
 
 async function gh() {
   const v = await sh('gh', ['--version']);
-  if (v.missing) return warn("GitHub CLI isn't installed: no PR chips, Reviews or repo picking", 'brew install gh, then gh auth login');
+  if (v.missing) return warn("GitHub CLI isn't installed: no PR chips, Reviews or repo picking", WINDOWS ? 'winget install GitHub.cli' : 'brew install gh', 'Then sign in with gh auth login');
   const s = await sh('gh', ['auth', 'status'], 15_000);
   if (!s.ok) return warn("GitHub CLI isn't signed in: no PR chips, Reviews or repo picking", 'gh auth login');
   const who = /account (\S+)/.exec(s.stdout + s.stderr)?.[1];
@@ -119,9 +122,9 @@ async function gh() {
 
 async function docker() {
   const v = await sh('docker', ['--version']);
-  if (v.missing) return off("Docker isn't installed, so sessions can't run in a sandbox", 'Install Docker Desktop (only for sandboxes)');
+  if (v.missing) return off("Docker isn't installed, so sessions can't run in a sandbox", null, 'Install Docker Desktop (only for sandboxes)');
   const info = await sh('docker', ['info', '--format', '{{.ServerVersion}}'], 15_000);
-  return info.ok ? ok(`Docker ${info.stdout}`) : off("Docker isn't running, so sandboxes can't start", 'Start Docker Desktop');
+  return info.ok ? ok(`Docker ${info.stdout}`) : off("Docker isn't running, so sandboxes can't start", null, 'Start Docker Desktop');
 }
 
 async function router(dockerUp) {
@@ -130,7 +133,7 @@ async function router(dockerUp) {
   if (!(await list()).length) return off('Starts with the first sandbox');
   const r = await sh('docker', ['inspect', '-f', '{{.State.Running}}', 'kanbarn-router']);
   if (r.ok && r.stdout === 'true') return ok('Sandbox servers open at http://<sandbox>-<port>.localhost:8800');
-  return warn("The router isn't running, so sandbox servers don't open in your browser", 'node bin/kanbarn.js sandbox router (in server/)');
+  return warn("The router isn't running, so sandbox servers don't open in your browser", `cd "${SERVER}" && node bin/kanbarn.js sandbox router`);
 }
 
 async function signins() {
@@ -140,8 +143,8 @@ async function signins() {
   const g = await github.status().catch(() => ({ signedIn: false }));
   const missing = [!c.signedIn && 'Claude', !g.signedIn && 'GitHub'].filter(Boolean);
   const stale = [c.refreshError && `Claude (${c.refreshError})`, x.expired && 'ChatGPT (expired)', g.error && `GitHub (${g.error})`].filter(Boolean);
-  if (stale.length) return warn(`Sign in again for sandboxes: ${stale.join(', ')}`, 'Sign-ins on the board');
-  if (missing.length) return off(`Not signed in for sandboxes: ${missing.join(', ')}`, 'Sign-ins on the board');
+  if (stale.length) return warn(`Sign in again for sandboxes: ${stale.join(', ')}`, null, 'Use Sign-ins on the board');
+  if (missing.length) return off(`Not signed in for sandboxes: ${missing.join(', ')}`, null, 'Use Sign-ins on the board');
   return ok(`Claude${x.signedIn ? ', ChatGPT' : ''} and GitHub`);
 }
 
@@ -149,15 +152,15 @@ async function signins() {
 async function routineChecks() {
   const R = await import('./routines.js');
   const all = R.load();
-  if (!all.length) return [{ id: 'routines', group: 'Routines', title: 'Routines', ...off('None yet', 'Routines on the board') }];
+  if (!all.length) return [{ id: 'routines', group: 'Routines', title: 'Routines', ...off('None yet', null, 'Add one with Routines on the board') }];
   const out = [];
   for (const r of all) {
     const title = `Routine: ${r.name}`;
     if (r.error) { out.push({ id: `routine-${r.slug}`, group: 'Routines', title, ...fail(r.error, `Edit ${path.join(R.DIR, `${r.slug}.md`)}`) }); continue; }
     const a = await R.findAgent(r.card);
     const check = a.error ? warn(a.error)
-      : a.gone ? fail(`Its card (${r.cardName || r.card}) has ended, so it never runs`, 'Move it to another card in Routines, or delete it')
-        : a.noAgent ? warn('No assistant is running in its card, so it skips its runs', 'Start the assistant again in that card')
+      : a.gone ? fail(`Its card (${r.cardName || r.card}) has ended, so it never runs`, null, 'Move it to another card in Routines, or delete it')
+        : a.noAgent ? warn('No assistant is running in its card, so it skips its runs', null, 'Start the assistant again in that card')
           : ok(r.paused ? 'Paused' : `In ${a.terminal}`);
     out.push({ id: `routine-${r.slug}`, group: 'Routines', title, ...check });
   }

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import { codeFingerprint } from './fingerprint.js';
 import { rest } from './gh.js';
 import { DATA_DIR, PORT } from './paths.js';
 import * as review from './review.js';
@@ -15,6 +16,7 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN_FILE = path.join(DATA_DIR, 'web-token');
 const COOKIE = 'kanbarn_auth';
 const STARTED = new Date().toISOString();
+const CODE = codeFingerprint();
 
 function loadToken() {
   try {
@@ -96,7 +98,7 @@ export function mount(app) {
   app.use('/vendor/plex-mono', express.static(mod('@fontsource/ibm-plex-mono')));
   review.routes(app, route);
   // For `kanbarn doctor`: which checkout this server runs, and since when (it keeps the code it started with).
-  app.get('/api/health', route(() => ({ startedAt: STARTED, root: path.dirname(ROOT), pid: process.pid })));
+  app.get('/api/health', route(() => ({ startedAt: STARTED, code: CODE, root: path.dirname(ROOT), pid: process.pid })));
   app.get('/api/reviews/mine', route(() => mine()));
   app.get('/api/signins', route(() => signins.all()));
   app.post('/api/signins/:kind/start', route((req) => signins.start(req.params.kind)));
