@@ -142,6 +142,18 @@ sign out.
 - **AWS (optional):** pick one of your profiles in the dialog, and the sandbox gets short-lived keys for it.
 - **One key per sandbox:** each sandbox asks the broker with its own key. Ending the sandbox makes the key worthless.
 
+**Opening its servers in your browser.** A server in a sandbox is at `http://<sandbox>-<port>.localhost:8800`, such
+as `http://feat-login-5173.localhost:8800` for Vite on 5173 in a sandbox on the `feat-login` folder. Any port works,
+including ones started later, and sandboxes on the same ports run side by side, each with its own cookies and storage.
+- **The name** is the folder's name, lowercased, with its ID added if another sandbox already has it;
+  `node bin/kanbarn.js sandbox ls` shows each one's address. The assistant inside is told it too.
+- **Bind to 0.0.0.0**, not localhost (`vite --host 0.0.0.0`), or the server can't be reached from outside the sandbox.
+- **How:** every sandbox joins the `kanbarn-sandboxes` Docker network under its name, and a small nginx,
+  `kanbarn-router`, listens on 127.0.0.1:8800 (only this computer) and forwards by the address's host name. Kanbarn's
+  server starts it, and `node bin/kanbarn.js sandbox router` starts it by hand and adds older sandboxes to the network.
+  Another port: set `KANBARN_ROUTER_PORT`.
+- Sandboxes can reach each other's servers on that network, as they could before by address.
+
 **Ending one.** Ending its last session (**End session** on the card) closes its space, and the board then removes
 the container, its machine in Herdr and its key. Removing it by hand: `node bin/kanbarn.js sandbox ls` and
 `sandbox rm <id>` in `server/`.

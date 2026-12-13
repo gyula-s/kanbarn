@@ -21,6 +21,7 @@ kanbarn signin claude code <code>
                                  drive a sign-in in the running server (what the board's Sign-ins dialog does)
 kanbarn sandbox create --dir <folder> [--agent claude|codex] [--aws-profile <name>] [--json]
 kanbarn sandbox ls [--json]
+kanbarn sandbox router           start the router that opens sandbox servers at http://<sandbox>-<port>.localhost:8800
 kanbarn sandbox rm <id>`;
 
 async function usage() {
@@ -108,10 +109,16 @@ async function status() {
 async function sandbox(sub) {
   if (sub === 'create') {
     const made = await sandboxes.create({ dir: flag('dir'), agent: flag('agent') ?? 'claude', awsProfile: flag('aws-profile') ?? null });
-    return out(made, (m) => `Sandbox ${m.id} is herdr-core machine ${m.machine}. Start its assistant with: ${m.argv.join(' ')}`);
+    return out(made, (m) => `Sandbox ${m.id} is herdr-core machine ${m.machine}. Start its assistant with: ${m.argv.join(' ')}`
+      + `\nIts servers open in your browser at ${m.url}${m.warning ? `\n${m.warning}` : ''}`);
   }
   if (sub === 'ls') {
-    return out(await sandboxes.list(), (list) => list.map((s) => `${s.id}  ${s.state.padEnd(8)} ${s.machine}  ${s.agent}${s.awsProfile ? ` aws:${s.awsProfile}` : ''}  ${s.dir}`).join('\n') || 'No sandboxes.');
+    return out(await sandboxes.list(), (list) => list.map((s) => `${s.id}  ${s.state.padEnd(8)} ${s.machine}  ${s.agent}${s.awsProfile ? ` aws:${s.awsProfile}` : ''}  ${s.dir}${s.url ? `  ${s.url}` : ''}`).join('\n') || 'No sandboxes.');
+  }
+  if (sub === 'router') {
+    const warning = await sandboxes.ensureRouting();
+    if (warning) throw new Error(warning);
+    return sandbox('ls');
   }
   if (sub === 'rm') {
     await sandboxes.remove(rest[1]);

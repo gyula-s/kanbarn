@@ -71,7 +71,11 @@ export function serve() {
   app.all(/^\/broker(\/|$)/, broker);
   web.mount(app);
   const server = http.createServer(app);
-  server.listen(PORT, HOST, () => console.log(`Kanbarn listening on http://${HOST}:${PORT}`));
+  server.listen(PORT, HOST, () => {
+    console.log(`Kanbarn listening on http://${HOST}:${PORT}`);
+    // Sandbox servers in the browser; best effort, since Docker may not be running (or installed) yet.
+    sandboxes.ensureRouting().then((warning) => warning && console.log(warning), () => {});
+  });
   server.requestTimeout = 5 * 60_000;
   // Another copy already serving (started from another Herdr window, say) is fine; anything else on the port isn't.
   server.on('error', async (err) => {
