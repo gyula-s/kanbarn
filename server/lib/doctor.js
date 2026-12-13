@@ -14,10 +14,16 @@ const APP = process.env.HERDR_APP_HOME || path.join(os.homedir(), '.config', 'he
 // What install.sh copies, and what it leaves alone in the installed folder.
 const NOT_COPIED = new Set(['.import.json', 'gpui-kit.d.ts', 'jsconfig.json', 'kanbarn.json']);
 
+const WINDOWS = process.platform === 'win32';
+// The installer for this platform, as a fix to copy.
+const INSTALL = WINDOWS ? `cd "${ROOT}"; .\\install.ps1` : `cd ${ROOT} && ./install.sh`;
+
+// On Windows npm's and VS Code's commands are .cmd shims, which only a shell runs. The arguments are always this
+// file's own constants, never anything typed, so the shell has nothing to misread.
 function sh(cmd, args, timeout = 10_000) {
   return new Promise((resolve) => {
-    execFile(cmd, args, { env: childEnv, timeout }, (err, stdout, stderr) => {
-      resolve({ ok: !err, missing: err?.code === 'ENOENT', stdout: String(stdout ?? '').trim(), stderr: String(stderr ?? '').trim() });
+    execFile(cmd, args, { env: childEnv, timeout, shell: WINDOWS }, (err, stdout, stderr) => {
+      resolve({ ok: !err, missing: err?.code === 'ENOENT' || (WINDOWS && /not recognized/i.test(String(stderr))), stdout: String(stdout ?? '').trim(), stderr: String(stderr ?? '').trim() });
     });
   });
 }
@@ -39,14 +45,14 @@ function installed() {
   let root;
   try { root = JSON.parse(fs.readFileSync(file, 'utf8')).root; } catch {
     return fs.existsSync(path.join(APP, 'mods', 'kanbarn'))
-      ? fail(`The installed board doesn't say where Kanbarn is (${file})`, `cd ${ROOT} && ./install.sh`)
-      : fail(`The board isn't installed in Herdr (${APP})`, `cd ${ROOT} && ./install.sh`);
+      ? fail(`The installed board doesn't say where Kanbarn is (${file})`, INSTALL)
+      : fail(`The board isn't installed in Herdr (${APP})`, INSTALL);
   }
   if (!fs.existsSync(path.join(root, 'server', 'bin', 'kanbarn.js'))) {
-    return fail(`The board runs Kanbarn from ${root}, which isn't there any more, so it can't run node`, `cd ${ROOT} && ./install.sh`);
+    return fail(`The board runs Kanbarn from ${root}, which isn't there any more, so it can't run node`, INSTALL);
   }
-  if (!fs.existsSync(path.join(root, 'server', 'node_modules'))) return fail(`${root}/server has no node_modules`, `cd ${root} && ./install.sh`);
-  if (path.resolve(root) !== ROOT) return warn(`The board runs Kanbarn from ${root}, not this checkout (${ROOT})`, `cd ${ROOT} && ./install.sh, if this is the one you mean`);
+  if (!fs.existsSync(path.join(root, 'server', 'node_modules'))) return fail(`${root}/server has no node_modules`, INSTALL);
+  if (path.resolve(root) !== ROOT) return warn(`The board runs Kanbarn from ${root}, not this checkout (${ROOT})`, `${INSTALL} (if this is the checkout you mean)`);
   return ok(`From ${root}`);
 }
 
@@ -63,7 +69,7 @@ function upToDate() {
     try { return fs.statSync(a).isFile() && !fs.readFileSync(a).equals(fs.readFileSync(b)); } catch { return true; }
   }).map(([a]) => path.relative(ROOT, a));
   return stale.length
-    ? warn(`The installed board differs from this checkout: ${stale.slice(0, 4).join(', ')}${stale.length > 4 ? ` and ${stale.length - 4} more` : ''}`, `cd ${ROOT} && ./install.sh`)
+    ? warn(`The installed board differs from this checkout: ${stale.slice(0, 4).join(', ')}${stale.length > 4 ? ` and ${stale.length - 4} more` : ''}`, INSTALL)
     : ok('The installed board matches this checkout');
 }
 
@@ -120,6 +126,8 @@ async function docker() {
 
 async function router(dockerUp) {
   if (!dockerUp) return off('Needs Docker');
+  const { list } = await import('./sandboxes.js');
+  if (!(await list()).length) return off('Starts with the first sandbox');
   const r = await sh('docker', ['inspect', '-f', '{{.State.Running}}', 'kanbarn-router']);
   if (r.ok && r.stdout === 'true') return ok('Sandbox servers open at http://<sandbox>-<port>.localhost:8800');
   return warn("The router isn't running, so sandbox servers don't open in your browser", 'node bin/kanbarn.js sandbox router (in server/)');
@@ -146,7 +154,7 @@ async function routineChecks() {
   for (const r of all) {
     const title = `Routine: ${r.name}`;
     if (r.error) { out.push({ id: `routine-${r.slug}`, group: 'Routines', title, ...fail(r.error, `Edit ${path.join(R.DIR, `${r.slug}.md`)}`) }); continue; }
-    const a = await R.findAgent(r.card, null);
+    const a = await R.findAgent(r.card);
     const check = a.error ? warn(a.error)
       : a.gone ? fail(`Its card (${r.cardName || r.card}) has ended, so it never runs`, 'Move it to another card in Routines, or delete it')
         : a.noAgent ? warn('No assistant is running in its card, so it skips its runs', 'Start the assistant again in that card')
@@ -156,10 +164,13 @@ async function routineChecks() {
   return out;
 }
 
-/** Every check, in the order they're shown. */
-export async function run() {
-  const dockerCheck = await docker();
-  const checks = await Promise.all([
+// Groups `quick` leaves out: they start the most programs (Docker, gh over the network, VS Code) and rarely change.
+export const SLOW_GROUPS = ['Tools', 'Sandboxes'];
+
+/** Every check, in the order they're shown; `quick` leaves out SLOW_GROUPS, for the title bar's regular look. */
+export async function run({ quick = false } = {}) {
+  const dockerCheck = quick ? null : await docker();
+  const all = [
     ['node', 'Kanbarn', 'Node.js', () => node()],
     ['installed', 'Kanbarn', 'Board installed', () => installed()],
     ['up-to-date', 'Kanbarn', 'Board up to date', () => upToDate()],
@@ -171,9 +182,10 @@ export async function run() {
     ['git', 'Tools', 'git', () => tool('git', ['--version'], 'git', 'warn', 'Install git')],
     ['code', 'Tools', 'VS Code', () => tool('code', ['--version'], "VS Code's code command", 'off', 'In VS Code: Shell Command: Install code in PATH')],
     ['docker', 'Sandboxes', 'Docker', async () => dockerCheck],
-    ['router', 'Sandboxes', 'Router', () => router(dockerCheck.level === 'ok')],
+    ['router', 'Sandboxes', 'Router', () => router(dockerCheck?.level === 'ok')],
     ['signins', 'Sandboxes', 'Sign-ins', () => signins()],
-  ].map(async ([id, group, title, fn]) => {
+  ];
+  const checks = await Promise.all(all.filter(([, group]) => !quick || !SLOW_GROUPS.includes(group)).map(async ([id, group, title, fn]) => {
     try { return { id, group, title, ...(await fn()) }; } catch (e) { return { id, group, title, ...warn(`Couldn't check: ${e.message}`) }; }
   }));
   return [...checks, ...(await routineChecks().catch((e) => [{ id: 'routines', group: 'Routines', title: 'Routines', ...warn(`Couldn't check: ${e.message}`) }]))];

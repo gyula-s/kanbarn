@@ -1,7 +1,8 @@
 // Five-field cron (minute hour day-of-month month day-of-week), read on this computer's clock: what a routine's
 // `when` means, its next times, and the same in words. Ranges, steps, lists and names (mon, jan) work, as do @hourly,
 // @daily, @weekly, @weekdays and @monthly. As in cron, a day matches when either the day of the month or the day of
-// the week does, if both are given.
+// the week does, if both are given. On a daylight-saving change a time that doesn't exist that day (02:30 when the
+// clocks go forward) doesn't run, and one that happens twice runs both times, as the clock shows it.
 
 const FIELDS = [
   { name: 'minute', min: 0, max: 59 },
@@ -79,20 +80,21 @@ export function next(s, from, count = 1) {
     if (!s.month.has(d.getMonth() + 1) || !dayMatches(s, d)) { d.setDate(d.getDate() + 1); d.setHours(0, 0, 0, 0); continue; }
     if (!s.hour.has(d.getHours())) { d.setHours(d.getHours() + 1, 0, 0, 0); continue; }
     if (s.minute.has(d.getMinutes())) out.push(new Date(d));
-    d.setMinutes(d.getMinutes() + 1);
+    d.setTime(d.getTime() + 60_000);
   }
   return out;
 }
 
 /** The latest time it fired after `after` and at or before `upTo` (Dates or ms), or null. */
 export function lastBetween(s, after, upTo) {
-  const d = new Date(upTo);
-  d.setSeconds(0, 0);
+  const end = new Date(upTo).getTime();
   const stop = new Date(after).getTime();
-  // Routines look back minutes, not months: a plain walk is quick enough.
-  for (let i = 0; i < 7 * 24 * 60 && d.getTime() > stop; i++) {
+  // Routines look back minutes, not months: a plain walk is quick enough. It steps in real minutes, not on the
+  // clock's face, so a daylight-saving change can neither skip a minute nor land after `upTo`.
+  let t = end - (end % 60_000);
+  for (let i = 0; i < 7 * 24 * 60 && t > stop; i++, t -= 60_000) {
+    const d = new Date(t);
     if (matches(s, d)) return d;
-    d.setMinutes(d.getMinutes() - 1);
   }
   return null;
 }

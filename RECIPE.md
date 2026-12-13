@@ -10,8 +10,12 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 
 - **Title bar** (46px, `chrome`, bottom border `border`, draggable): "Kanbarn" in 14px semibold, left of it room for
   the macOS traffic lights (88px left padding on macOS, 16 elsewhere). Then live counts: a 7px `blocked` dot with
-  "N need(s) you" in `blocked`, and a spinner with "N working" in `muted`. On the right: usage meters, a **Reviews**
-  button, and a primary **New session** button (28px tall, `solid` fill, `solid_foreground` text, 7px radius).
+  "N need(s) you" in `blocked`, and a spinner with "N working" in `muted`. On the right: usage meters, the health
+  chip, **Routines**, **Sign-ins** and **Reviews** buttons, and a primary **New session** button (28px tall, `solid`
+  fill, `solid_foreground` text, 7px radius).
+- **Health chip** (28px, 7px radius, always there): "Checking…" in `dim` before the first reading, "✓ Healthy" in
+  `muted` on `raised` with an `input` border, or "⚠ N to fix" with border and text in `blocked` (red `ansi1` when a
+  check fails). Its tooltip lists the problems, or when it last checked. A click opens the Health dialog.
 - **Usage meters**, one per window ("5h", "7d"; grouped under "Claude" and "ChatGPT" when both report), all 12px
   JetBrains Mono: the label in `dim`, a 64×4px bar (`border` track, fill `muted`), a 1×10px `foreground` tick at even
   pace for the time gone, the percent, "+N" when N points ahead of even pace, and the time to reset in `dim`. Amber
@@ -37,7 +41,12 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   its folder, "Keeps running when closed", **Open in VS Code**, **Full screen** (hides the board and gives the panel
   its width; **Exit full screen** puts the dragged width back) and **✕**; below it the tab's panes with 6px gaps,
   6px radius, 1px `border` and a 1px `accent` focus border.
-- **Popups**: a card menu, a lane menu and the New session dialog (520px wide), all in `popover`.
+- **Popups**: a card menu, a lane menu, the New session dialog (520px wide), and the Sign-ins (640px), Routines and
+  Health dialogs (680px), all in `popover`.
+- **A card's routine**: under the activity line, 11px, truncated: "⏱ <name> · next <when>" in `muted` ("14:00",
+  "tomorrow 07:00", "Mon 07:00"), "Routine waiting · <why>" in `blocked`, "Routine paused · <name>", or in `ansi1`
+  "Routine broken" or when its last run failed; "+N" when the card has more than one. The tooltip has its schedule
+  in words and its last run.
 
 ## How it behaves
 
@@ -49,7 +58,8 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   `hover`; the card under the pointer gets a 2px `accent` top border where the card will land. Releasing in a lane
   places the card above that card, or at the lane's end. A drag never counts as a click.
 - **Card menu** (right-click or ⋯): Open, Rename… (Herdr's `prompt` mod running `tab.rename`), Open in VS Code,
-  Move to <each other lane>, End session… (a second click confirms; `tab.close` with `confirmed`).
+  "Add a routine…" (or "Edit routine…" when it has one: the Routines dialog opened on this card's form), Move to
+  <each other lane>, End session… (a second click confirms; `tab.close` with `confirmed`).
 - **Lane menu** (⋯): Rename… (the name becomes an input in the header: Enter or clicking away saves, Esc cancels;
   double-clicking the name does the same), Move left/right, Add a lane after this, Start new sessions here, Delete
   lane… (second click confirms and says where its cards go: the lane before, or after for the first).
@@ -77,8 +87,24 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   the browser as soon as the server has its link. GitHub and ChatGPT then show their code in 16px mono; Claude shows
   an input for the code its page gives back. The panel reads `kanbarn signins` every 1.5s while one is under way,
   every 15s otherwise, and only while it's on screen.
+- **New session's Routine (optional)**: *None* or *Run something on a schedule*, which shows a mono input for what
+  to type and the schedule fields; after Start the routine is saved for the new tab (`kanbarn routines add`).
+- **Routines** (title bar) opens the dialog: a sentence on what a routine does, then a 460px scrolling list. Each row
+  (`surface`, 8px radius) has a dot (`done`; `ansi1` broken or last failed; `blocked` waiting, skipped or missed;
+  `dim` paused), the name, and small Run now / Pause or Resume / Edit / Delete (second click confirms) buttons; then
+  "<schedule in words> · in <card> · next <when>" (or "in <card>, which has ended"), the prompt's first line in
+  mono, and the error, the wait, or the last run. **Add routine** and **Done** at the foot. The form: Name, What to
+  type (mono), the card it runs in (a chip per card with an assistant), When (preset chips that fill a mono cron
+  input, read back below it in words with the next three times, or the problem in `ansi1`), Options (*Clear the
+  conversation first* / *Keep the conversation*, *Active* / *Paused*), Cancel and Save. Esc in the form goes back to
+  the list (or closes, when it was opened from a card).
+- **Health** opens a dialog of checks grouped Kanbarn, Herdr, Tools, Sandboxes, Routines: a mark (✓ `done`, ! `blocked`,
+  ✗ `ansi1`, – `dim`), the title and detail, and under a problem its fix in mono with a **Copy** button; **Check
+  again** and **Done**.
 - **Sandboxes end with their space**: End session on a sandbox's last tab closes its space; every minute the board
   removes sandboxes (`kanbarn sandbox rm`) whose machine is connected but has no space, once they're 5 minutes old.
+- **Server**: the board starts it when it opens (routines run there, and keep running with the window closed), and
+  Review, Reviews, Sign-ins and Health start it again if it has stopped.
 - **Reviewer**: Review, Reviews and a Cmd-clicked PR link (`link.js`, when the *PR links from terminals* option is
   *Kanbarn reviewer*) start the server if needed (`hc run --bg --keep --name kanbarn-server`) and open
   `http://127.0.0.1:7710/...?token=<~/.kanbarn/web-token>`; the server swaps the token for a cookie.
@@ -92,15 +118,20 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   block `top` (46px, `window_drag`) and row `body`. `body` holds block `board` (`canvas`) and column `side` (hidden,
   900px), which holds block `panel` (44px) and block `work` (`{tab: "active", pane: {...}}`).
 - **One mod**, `mods/kanbarn` (`mod.json`: `place: none` and a `link_handlers` rule for GitHub PR links), drawing
-  every part from `props().part`: `top`, `board`, `panel` in the layout; `menu`, `lane`, `space` as popups; `new` as
-  a dialog. `repos.js` holds the GitHub repo listing and folder checks, `local.js` starts and calls Kanbarn's server, `signins.js` is the sign-ins panel,
+  every part from `props().part`: `top`, `board`, `panel` in the layout; `menu`, `lane` as popups; `new`, `signins`,
+  `routines` and `health` as dialogs. `repos.js` holds the GitHub repo listing and folder checks, `local.js` starts and calls Kanbarn's server, `signins.js` is the sign-ins panel,
+  `routines.js` the Routines dialog, schedule fields and card line, `doctor.js` the health chip and dialog,
   `link.js` handles PR links, `spinner.svg` is the spinner. The installer writes `kanbarn.json` (`{root}`: the
   checkout) beside them.
 - **Server** `server/` (Node, Express): the reviewer pages and API behind a cookie, `/broker/*` behind per-sandbox
-  keys, and the `kanbarn` command (`serve`, `url`, `usage`, `status`, `login`, `sandbox create|ls|rm`).
+  keys, `/api/health`, the routines' scheduler (a pass every 20s), and the `kanbarn` command (`serve`, `url`,
+  `usage`, `status`, `login`, `signin(s)`, `sandbox create|ls|router|rm`, `doctor [--quick]`,
+  `routines ls|add|edit|rm|run|when`). Routines are files in `~/.kanbarn/routines`, with `.state.json` and
+  `.runs.jsonl` beside them.
 - **State** in `shared()`: `kanbarn.lanes` `[{id, name}]`, `kanbarn.newLane`, `kanbarn.cards` (tab → lane),
   `kanbarn.order` (tab ids top to bottom), `kanbarn.open`, `kanbarn.editLane`,
-  `kanbarn.lastFolder`, `kanbarn.full` (`{px}` while full screen), `kanbarn.repos` (`{at, login, list}`, 10 minutes).
+  `kanbarn.lastFolder`, `kanbarn.full` (`{px}` while full screen), `kanbarn.repos` (`{at, login, list}`, 10 minutes),
+  `kanbarn.routines` (the routine list the board reads), `kanbarn.health` (`{checks, at}`).
 - **herdr**: `spaces`, `agents`, `panes`, `layout`, `layoutOptions`, `theme`, `shared`/`setShared`, `run`
   (`space.select`, `tab.select`, `layout.show`/`hide`, `pane.focus`, `tab.close`, `space.close`),
   `openOverlay`/`closeOverlay`, `exec`, `knownAgents`, `pickFolder`, `setAgentOrder`, `notify`,
@@ -108,7 +139,9 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 - **Programs**: `gh pr list --head <branch> --state all` per card (at most once a minute; 200 kept), `gh api
   user/repos` (paginated), `gh repo view`, `gh repo clone`, `git rev-parse`/`remote get-url`, `ls -A` (`dir /b` on
   Windows), `hc read <terminal>` for blocked agents, `node server/bin/kanbarn.js usage --json` every minute (it reads the endpoints at most every 5 minutes, 10 after a 429, keeping the answer in `~/.kanbarn/usage.json`),
-  `hc machine ls` and `kanbarn sandbox ls` every minute, `herdr-app do space.new|tab.new`, `git remote get-url origin` per folder (every 5 minutes; 200 kept), `code -n`, `open`/`xdg-open`/`cmd /c start`
+  `hc machine ls` and `kanbarn sandbox ls` every minute, `kanbarn routines --json` every 30s from the board (every 2
+  minutes while there are none), `kanbarn doctor --json` 4s after the title bar opens and then `--quick` every 10
+  minutes (in full every hour), `kanbarn routines when` as a schedule is typed, `herdr-app do space.new|tab.new`, `git remote get-url origin` per folder (every 5 minutes; 200 kept), `code -n`, `open`/`xdg-open`/`cmd /c start`
   for links and `open`/`xdg-open`/`explorer` for folders.
 
 ## Watch out
@@ -136,6 +169,9 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 - A card on a branch with a PR shows its chip in the PR's state, and clicking it opens the PR.
 - New session with `owner/repo` and a new folder clones into that folder (no subfolder) and starts the agent there;
   a folder with other files is refused.
+- A routine on a card, due in a minute, types /clear then its prompt into the card's idle agent, and the card's line
+  moves to its next run; with the agent working, it waits and the card says so.
+- The health chip reads "✓ Healthy", and turns into "⚠ 1 to fix" with `kanbarn-server` killed until it's back.
 - Review on a card with a PR opens the reviewer in the browser, signed in, with the token gone from the address; the
   same address in a browser without the cookie gets 401.
 - The usage meters match Claude Code's own `/usage`.

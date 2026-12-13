@@ -74,8 +74,9 @@ export function serve() {
   const server = http.createServer(app);
   server.listen(PORT, HOST, () => {
     console.log(`Kanbarn listening on http://${HOST}:${PORT}`);
-    // Sandbox servers in the browser; best effort, since Docker may not be running (or installed) yet.
-    sandboxes.ensureRouting().then((warning) => warning && console.log(warning), () => {});
+    // Sandbox servers in the browser, for sandboxes made before this start; a new sandbox starts the router itself, so
+    // nobody without one gets its container. Best effort: Docker may not be running yet.
+    sandboxes.list().then((all) => all.length && sandboxes.ensureRouting()).then((warning) => warning && console.log(warning), () => {});
     // Only the copy that holds the port runs routines, so two never type the same one.
     routines.start();
   });

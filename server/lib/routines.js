@@ -13,6 +13,7 @@
 // routine is due and its agent is free, it types /clear (Codex: /new), unless `clear: false`, then the prompt. A busy
 // agent gets half an hour to come free. Times missed while the server wasn't running are recorded, not caught up.
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as cron from './cron.js';
@@ -40,11 +41,13 @@ export function parseFile(text) {
   const out = { clear: true, paused: false };
   for (const line of m[1].split(/\r?\n/)) {
     const kv = /^\s*([A-Za-z]+)\s*:\s*(.*?)\s*$/.exec(line);
-    if (!kv) continue;
+    // Only the routine's own settings: a hand-written `slug:` or `error:` mustn't stand in for what Kanbarn works out.
+    if (!kv || !KEYS.includes(kv[1])) continue;
     const v = kv[2].replace(/^"(.*)"$/, '$1');
     out[kv[1]] = kv[1] === 'clear' || kv[1] === 'paused' ? v === 'true' : v;
   }
-  out.prompt = m[2].trim();
+  // A file saved with Windows line endings keeps its lines, not a \r in each: that would read as a control character.
+  out.prompt = m[2].replace(/\r\n?/g, '\n').trim();
   return out;
 }
 
@@ -78,12 +81,13 @@ export function load() {
   return names.map((f) => {
     const slug = f.slice(0, -3);
     try {
-      const r = { slug, ...parseFile(fs.readFileSync(path.join(DIR, f), 'utf8')) };
+      const r = { ...parseFile(fs.readFileSync(path.join(DIR, f), 'utf8')), slug };
       const problems = [];
       if (!r.name) r.name = slug;
       try { r.spec = cron.parse(r.when); } catch (e) { problems.push(`when: ${e.message}`); }
       if (!r.card) problems.push('card: which card it runs in is missing');
-      if (!r.prompt) problems.push('there is no prompt under the settings');
+      const bad = promptProblem(r.prompt);
+      if (bad) problems.push(bad);
       return problems.length ? { ...r, error: problems.join('; ') } : r;
     } catch (e) {
       return { slug, name: slug, error: e.message };
@@ -91,9 +95,21 @@ export function load() {
   });
 }
 
+// What a routine may type. `!` would run as a shell command in Claude Code with no model or permission step in
+// between, and control characters could press keys the prompt doesn't show.
+function promptProblem(prompt) {
+  const p = String(prompt ?? '').trim();
+  if (!p) return 'Say what to type: a command such as /school-briefing, or a prompt';
+  if (p.startsWith('!')) return "A routine can't start with ! (that runs a shell command in Claude Code)";
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(p)) return "A routine can't contain control characters";
+  return null;
+}
+
 function check(r) {
   if (!String(r.name ?? '').trim()) throw new Error('Give it a name');
-  if (!String(r.prompt ?? '').trim()) throw new Error('Say what to type: a command such as /school-briefing, or a prompt');
+  const bad = promptProblem(r.prompt);
+  if (bad) throw new Error(bad);
   if (!r.card) throw new Error('Pick the card it runs in');
   cron.parse(r.when);
 }
@@ -140,14 +156,62 @@ export function runs() {
   return text.split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
 }
 
-function record(run) {
+// The runs file is appended to by the server and by `kanbarn routines run`, and rewritten when it's trimmed: a short
+// lock keeps an append from landing in a file that's about to be replaced. The lock file holds its owner's token, so
+// only the owner removes it. One older than staleMs is a crashed holder's: it's taken aside by renaming (which only
+// one process can do), and put back if what was taken aside isn't the file that was judged stale. The waits are
+// short, since they hold up the server's other work.
+const LOCK = `${RUNS}.lock`;
+export const LOCK_TIMING = { staleMs: 2000, napMs: 20, tries: 150 };
+function locked(fn) {
   fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
-  fs.appendFileSync(RUNS, `${JSON.stringify(run)}\n`, { mode: 0o600 });
+  const token = `${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+  const nap = new Int32Array(new SharedArrayBuffer(4));
+  for (let i = 0; ; i++) {
+    try { fs.writeFileSync(LOCK, token, { flag: 'wx', mode: 0o600 }); break; } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+    }
+    breakIfStale(token);
+    if (i >= LOCK_TIMING.tries) throw new Error("Couldn't lock the routines' run log");
+    Atomics.wait(nap, 0, 0, LOCK_TIMING.napMs);
+  }
+  try { return fn(); } finally {
+    try { if (fs.readFileSync(LOCK, 'utf8') === token) fs.rmSync(LOCK, { force: true }); } catch { /* already gone */ }
+  }
 }
 
-function trimRuns() {
-  const all = runs();
-  if (all.length > KEEP_RUNS * 2) writeAtomic(RUNS, `${all.slice(-KEEP_RUNS).map((r) => JSON.stringify(r)).join('\n')}\n`);
+function breakIfStale(token) {
+  let stale;
+  try {
+    const st = fs.statSync(LOCK);
+    if (Date.now() - st.mtimeMs <= LOCK_TIMING.staleMs) return;
+    stale = st.ino;
+  } catch { return; }
+  const aside = `${LOCK}.${token}`;
+  try { fs.renameSync(LOCK, aside); } catch { return; } // another process took it aside first
+  try {
+    // Between the look and the rename another process may have broken it and taken a fresh lock: that's a different
+    // file, so it goes back.
+    if (fs.statSync(aside).ino !== stale) fs.linkSync(aside, LOCK);
+  } catch { /* the name is taken again: that holder waits its turn */ }
+  fs.rmSync(aside, { force: true });
+}
+
+// Never throws: a run that was typed must be recorded as done, or the next pass would type it again. Without the
+// lock it still appends, at worst losing the line to a trim at that moment.
+function record(run) {
+  const line = `${JSON.stringify(run)}\n`;
+  try { locked(() => fs.appendFileSync(RUNS, line, { mode: 0o600 })); } catch (e) {
+    try { fs.appendFileSync(RUNS, line, { mode: 0o600 }); } catch { console.error(`routines: couldn't record a run: ${e.message}`); }
+  }
+}
+
+/** Keeps the last KEEP_RUNS runs once the log holds twice that. */
+export function trimRuns() {
+  locked(() => {
+    const all = runs();
+    if (all.length > KEEP_RUNS * 2) writeAtomic(RUNS, `${all.slice(-KEEP_RUNS).map((r) => JSON.stringify(r)).join('\n')}\n`);
+  });
 }
 
 /** Every routine for the board: its schedule in words, next times, last runs and whether one is waiting. */
@@ -192,27 +256,16 @@ const json = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
 /**
  * The card's agent terminal: {terminal, app, state} when an assistant runs there, {gone} when no terminal has the
- * card, {noAgent} when only a shell does. `hint` is the terminal it was last time, tried first.
+ * card, {noAgent} when only a shell does. Only terminals labelled with the card are ever looked at.
  */
-export async function findAgent(card, hint, run = hc) {
-  const get = async (address) => json((await run(['get', address, '--json'])).stdout);
-  const agentOf = (t) => (t?.state === 'live' && t.labels?.['herdr.tab'] === card && AGENTS[t.status?.app] ? t : null);
-  if (hint) {
-    const t = agentOf(await get(hint));
-    if (t) return { terminal: t.address, app: t.status.app, state: t.status.state };
-  }
-  const ls = json((await run(['ls', '--json'])).stdout);
+export async function findAgent(card, run = hc) {
+  const r = await run(['ls', '--label', `herdr.tab=${card}`, '--json']);
+  const ls = r.code === 0 ? json(r.stdout) : null;
   if (!ls) return { error: "Couldn't list Herdr's terminals (is herdr-core running?)" };
-  let seen = false;
-  // Agents first: they're the ones a routine is for, so the usual case reads one or two.
-  const live = (ls.terminals ?? []).filter((t) => t.state === 'live').sort((a, b) => Number(!AGENTS[a.agent]) - Number(!AGENTS[b.agent]));
-  for (const x of live) {
-    const t = await get(x.address);
-    if (t?.labels?.['herdr.tab'] !== card) continue;
-    seen = true;
-    if (agentOf(t)) return { terminal: t.address, app: t.status.app, state: t.status.state };
-  }
-  return seen ? { noAgent: true } : { gone: true };
+  const live = (ls.terminals ?? []).filter((t) => t.state === 'live');
+  const agent = live.find((t) => AGENTS[t.agent]);
+  if (agent) return { terminal: agent.address, app: agent.agent, state: agent.status };
+  return live.length ? { noAgent: true } : { gone: true };
 }
 
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -221,31 +274,31 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
  * Types the routine into its card's agent if it's free: {word: ok|busy|skipped|failed, why, terminal}. `busy` means
  * try again later. `run` stands in for hc in tests.
  */
-export async function fire(r, { hint = null, run = hc, wait = pause } = {}) {
-  const a = await findAgent(r.card, hint, run);
+export async function fire(r, { run = hc, wait = pause } = {}) {
+  const a = await findAgent(r.card, run);
   if (a.error) return { word: 'failed', why: a.error };
   if (a.gone) return { word: 'skipped', why: `Its card (${r.cardName || r.card}) has ended` };
   if (a.noAgent) return { word: 'skipped', why: 'No assistant is running in its card' };
   if (!FREE.has(a.state)) return { word: 'busy', why: a.state === 'blocked' ? 'Its session is waiting on you' : 'Its session is working', terminal: a.terminal };
   if (r.clear !== false) {
-    const c = await run(['send', a.terminal, AGENTS[a.app]], 120_000);
+    // `--`: what follows is text to type, even when it starts with "-".
+    const c = await run(['send', a.terminal, '--', AGENTS[a.app]], 120_000);
     if (c.code !== 0) return { word: 'failed', why: `Couldn't clear the conversation: ${(c.stderr || c.stdout).trim()}`, terminal: a.terminal };
     await wait(2000);
   }
-  const s = await run(['send', a.terminal, r.prompt], 120_000);
+  const s = await run(['send', a.terminal, '--', r.prompt], 120_000);
   if (s.code !== 0) return { word: 'failed', why: `Couldn't type the prompt: ${(s.stderr || s.stdout).trim()}`, terminal: a.terminal };
   return { word: 'ok', why: r.clear !== false ? `Cleared and sent to ${a.terminal}` : `Sent to ${a.terminal}`, terminal: a.terminal };
 }
 
-/** Runs one now, whatever its schedule; a busy agent isn't waited for. */
-export async function runNow(slug) {
-  const r = load().find((x) => x.slug === slug);
+/** Runs one now, whatever its schedule; a busy agent isn't waited for, and a broken file isn't run at all. */
+export async function runNow(slug, { routines = load(), log = record, fireOne = fire } = {}) {
+  const r = routines.find((x) => x.slug === slug);
   if (!r) throw new Error(`No routine called ${slug}`);
-  if (r.error && !r.card) throw new Error(r.error);
-  const st = readState().routines?.[slug] ?? {};
-  const out = await fire(r, { hint: st.terminal });
+  if (r.error) throw new Error(`It can't run until its file is fixed: ${r.error}`);
+  const out = await fireOne(r);
   const run = { slug, at: new Date().toISOString(), due: null, word: out.word === 'busy' ? 'skipped' : out.word, why: out.why, manual: true };
-  record(run);
+  log(run);
   return run;
 }
 
@@ -272,8 +325,13 @@ export async function tick(now = Date.now(), deps = {}) {
       } else st.pending = { due: due.getTime() };
     }
     if (!st.pending) continue;
-    const out = await fireOne(r, { hint: st.terminal });
-    if (out.terminal) st.terminal = out.terminal;
+    // A run that waited past its half hour (the computer slept, say) is let go, never typed hours late.
+    if (now - st.pending.due > WAIT_MS) {
+      log({ slug: r.slug, at: new Date(now).toISOString(), due: new Date(st.pending.due).toISOString(), word: 'skipped', why: `${st.pending.why ?? 'It was waiting'}, and half an hour went by before it could run` });
+      delete st.pending;
+      continue;
+    }
+    const out = await fireOne(r);
     if (out.word === 'busy' && now - st.pending.due < WAIT_MS) { st.pending.why = out.why; continue; }
     log({ slug: r.slug, at: new Date(now).toISOString(), due: new Date(st.pending.due).toISOString(), word: out.word === 'busy' ? 'skipped' : out.word, why: out.word === 'busy' ? `${out.why} for half an hour` : out.why });
     delete st.pending;

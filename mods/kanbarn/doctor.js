@@ -1,44 +1,73 @@
-// Health on the board: `kanbarn doctor --json`, read now and then. The title bar shows a chip only while something
-// needs fixing, and the Health dialog lists every check with its fix. When the board can't run `kanbarn` at all (the
+// Health on the board: `kanbarn doctor --json`, read now and then. The title bar always shows a chip, "✓ Healthy" or
+// "⚠ N to fix", and the Health dialog lists every check with its fix. When the board can't run `kanbarn` at all (the
 // checkout it was installed from is gone, say), it works out why itself, since the doctor can't run either.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { appHome, checking, closeOverlay, props, readTextFile, setShared, shared, theme } from "herdr";
+import { appHome, checking, closeOverlay, props, readTextFile, setShared, shared, theme, window } from "herdr";
 import { copyText, kanbarn } from "./local.js";
 
 const EVERY_MS = 10 * 60_000;
+const FULL_EVERY = 6; // of those looks, every sixth is in full: hourly
 const BAD = new Set(["fail", "warn"]);
 // The last reading, shared by every part: a check run from the Health dialog updates the title bar's chip too.
 const HEALTH = "kanbarn.health"; // {checks, at}
 const reading = () => shared(HEALTH) ?? null;
+// What a quick look leaves out (server/lib/doctor.js SLOW_GROUPS): those keep their last full reading.
+const SLOW_GROUPS = ["Tools", "Sandboxes"];
+const GROUPS = ["Kanbarn", "Herdr", "Tools", "Sandboxes", "Routines"];
+const installHint = () => (window()?.platform === "windows" ? ".\\install.ps1, from your Kanbarn checkout" : "./install.sh, from your Kanbarn checkout");
 
-// Why `kanbarn` can't run, as a check of its own.
+// Why `kanbarn` can't run, as a check of its own. Nothing in here may throw: it's what explains a broken install.
 async function whyBroken(message) {
-  const text = await readTextFile(`${appHome()}/mods/kanbarn/kanbarn.json`).catch(() => null);
-  const root = text ? JSON.parse(text).root : null;
-  if (!root) return { id: "installed", group: "Kanbarn", title: "Board installed", level: "fail", detail: "The board doesn't know where Kanbarn is.", fix: "./install.sh, from your Kanbarn checkout" };
+  let root = null;
+  try { root = JSON.parse((await readTextFile(`${appHome()}/mods/kanbarn/kanbarn.json`)) || "{}").root ?? null; } catch { /* missing or corrupt */ }
+  if (!root) return { id: "installed", group: "Kanbarn", title: "Board installed", level: "fail", detail: "The board doesn't know where Kanbarn is.", fix: installHint() };
   const there = await readTextFile(`${root}/server/bin/kanbarn.js`).catch(() => null);
-  if (!there) return { id: "installed", group: "Kanbarn", title: "Board installed", level: "fail", detail: `The board runs Kanbarn from ${root}, which isn't there any more.`, fix: "./install.sh, from your Kanbarn checkout" };
-  return { id: "run", group: "Kanbarn", title: "Running kanbarn", level: "fail", detail: message, fix: /node/i.test(message) ? "Install Node.js 20 or later" : `cd ${root} && ./install.sh` };
+  if (!there) return { id: "installed", group: "Kanbarn", title: "Board installed", level: "fail", detail: `The board runs Kanbarn from ${root}, which isn't there any more.`, fix: installHint() };
+  return { id: "run", group: "Kanbarn", title: "Running kanbarn", level: "fail", detail: message, fix: /node/i.test(message) ? "Install Node.js 20 or later" : installHint() };
 }
 
-/** Reads the checks into shared state now and then; `soon` reads once shortly after opening. */
+// A quick reading keeps the slow groups' checks from the last full one.
+function merge(prev, checks, quick) {
+  if (!quick || !prev) return checks;
+  const kept = prev.checks.filter((c) => SLOW_GROUPS.includes(c.group));
+  return [...checks, ...kept].sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));
+}
+
+/**
+ * Reads the checks into shared state now and then: in full `soon` after opening (and on Check again), then a quick
+ * look every `every` ms, which leaves out the checks that start the most programs.
+ */
 export function followHealth(view, cx, { every = EVERY_MS, soon = 4000 } = {}) {
-  view.checkHealth = (cx) => {
+  view.checkHealth = (cx, quick = false) => {
     if (view.healthBusy) return;
     view.healthBusy = true;
     cx.notify();
     cx.spawn(async (cx) => {
-      let checks;
-      try { checks = JSON.parse(await kanbarn(["doctor", "--json"], 90_000)); } catch (e) { checks = [await whyBroken(String(e.message ?? e))]; }
-      setShared(HEALTH, { checks, at: Date.now() });
-      view.healthBusy = false;
-      cx.notify();
+      try {
+        let checks;
+        try {
+          checks = JSON.parse(await kanbarn(["doctor", "--json", ...(quick ? ["--quick"] : [])], 90_000));
+        } catch (e) {
+          checks = [await whyBroken(String(e.message ?? e))];
+          quick = false;
+        }
+        setShared(HEALTH, { checks: merge(reading(), checks, quick), at: Date.now() });
+      } catch { /* leave the last reading */ } finally {
+        view.healthBusy = false;
+        cx.notify();
+      }
     });
   };
   if (checking()) return;
   cx.timer.after(soon, (cx) => view.checkHealth(cx));
-  if (every) cx.timer.every(every, (cx) => view.checkHealth(cx));
+  // Quick only on top of a full reading (one from a broken install has no slow checks to keep), and in full once an
+  // hour, so a Docker or gh problem fixed or found since is noticed.
+  let ticks = 0;
+  if (every) cx.timer.every(every, (cx) => {
+    const full = ++ticks % FULL_EVERY === 0 || !reading()?.checks?.some((c) => SLOW_GROUPS.includes(c.group));
+    view.checkHealth(cx, !full);
+  });
 }
 
 export const problems = () => (reading()?.checks ?? []).filter((c) => BAD.has(c.level));

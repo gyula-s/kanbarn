@@ -41,7 +41,9 @@ layout stays as it was, and Ctrl+Shift+L switches back.
 
 - **Update:** `git pull`, then run the installer again.
 - **Remove:** delete `layouts/kanbarn.json`, `layouts/kanbarn.svg` and `mods/kanbarn/` from Herdr's folder, stop the server with
-  `hc kill kanbarn-server`, and delete `~/.kanbarn` (sandbox records, the broker's sign-ins and your routines).
+  `hc kill kanbarn-server`, and delete `~/.kanbarn` (sandbox records, the broker's sign-ins and your routines). If
+  you used sandboxes, also remove the router and its network: `docker rm -f kanbarn-router` and
+  `docker network rm kanbarn-sandboxes`.
 - **Herdr's folder** is `~/.config/herdr-app`, or `$HERDR_APP_HOME` when that's set. The installers copy into it
   rather than link: Herdr reloads what changes in its own folder, but doesn't see edits made through a link.
 - The installers also run `npm install` in `server/`, and write `mods/kanbarn/kanbarn.json` with where this checkout
@@ -131,11 +133,14 @@ keep for one job, like a daily briefing or a job search.
 - **On the card:** a line with the routine's name and next run, amber while it waits, red when it's broken or its
   last run failed. **Routines** lists each one with its last runs, **Run now**, **Pause**, **Edit** and **Delete**.
 - **When it's due:** Kanbarn's server runs it, so it runs while the Herdr window is closed too. A session that's
-  working or waiting on you gets half an hour to come free, then that run is skipped. A time that passes while the
+  working or waiting on you gets half an hour to come free, then that run is skipped, and so is one the computer
+  slept through. A time that passes while the
   server isn't running is recorded as missed, not caught up. **Keep the conversation** skips the `/clear`.
 - **Sandboxes:** a routine runs in whatever its card runs in, so a sandboxed card's routine stays in its sandbox.
 - **Files:** each routine is a Markdown file in `~/.kanbarn/routines`, its settings on top and the prompt below, so you
-  (or an agent) can edit it by hand. `node bin/kanbarn.js routines` in `server/` lists them; `routines run <name>`
+  can edit it by hand. Whatever is in there gets typed into a session as if you had typed it, so keep that folder
+  yours: don't have an agent write routines from content it read elsewhere. A routine can't start with `!` (Claude
+  Code would run it as a shell command) or contain control characters. `node bin/kanbarn.js routines` in `server/` lists them; `routines run <name>`
   runs one now.
 
 ```markdown
@@ -149,8 +154,10 @@ card: tbc1f9850fa94f7f83381ac9eed7281301
 
 ## Health
 
-When something Kanbarn leans on is wrong, the title bar shows **⚠ N to fix**; click it for every check and what
-fixes each one, with a Copy button. It checks:
+The title bar always shows a health chip: **✓ Healthy**, or **⚠ N to fix** (amber, red when something is broken)
+when something Kanbarn leans on is wrong. Click it for every check and what fixes each one, with a Copy button. It
+checks in full when the board opens, every hour and when you press **Check again**, and has a quick look every 10
+minutes between, which leaves out the tools and sandboxes, since they start the most programs. It checks:
 - Node.js
 - whether the installed board exists, matches this checkout, and runs from a checkout that's still there
 - whether Kanbarn's server is running current code
@@ -192,8 +199,10 @@ including ones started later, and sandboxes on the same ports run side by side, 
   `node bin/kanbarn.js sandbox ls` shows each one's address. The assistant inside is told it too.
 - **Bind to 0.0.0.0**, not localhost (`vite --host 0.0.0.0`), or the server can't be reached from outside the sandbox.
 - **How:** every sandbox joins the `kanbarn-sandboxes` Docker network under its name, and a small nginx,
-  `kanbarn-router`, listens on 127.0.0.1:8800 (only this computer) and forwards by the address's host name. Kanbarn's
-  server starts it, and `node bin/kanbarn.js sandbox router` starts it by hand and adds older sandboxes to the network.
+  `kanbarn-router`, listens on 127.0.0.1:8800 (only this computer) and forwards by the address's host name. The first
+  sandbox starts it, Kanbarn's server starts it again when it starts and has sandboxes (so it's never there for
+  someone who doesn't use them), and `node bin/kanbarn.js sandbox router` starts it by hand and adds older sandboxes
+  to the network.
   Another port: set `KANBARN_ROUTER_PORT`.
 - Sandboxes can reach each other's servers on that network, as they could before by address.
 
