@@ -9,6 +9,7 @@ import * as aws from './aws.js';
 import * as claude from './claude-auth.js';
 import * as codex from './codex-auth.js';
 import * as github from './github.js';
+import * as routines from './routines.js';
 import { HOST, PORT, sandboxKey } from './paths.js';
 import * as sandboxes from './sandboxes.js';
 import * as web from './web.js';
@@ -75,6 +76,8 @@ export function serve() {
     console.log(`Kanbarn listening on http://${HOST}:${PORT}`);
     // Sandbox servers in the browser; best effort, since Docker may not be running (or installed) yet.
     sandboxes.ensureRouting().then((warning) => warning && console.log(warning), () => {});
+    // Only the copy that holds the port runs routines, so two never type the same one.
+    routines.start();
   });
   server.requestTimeout = 5 * 60_000;
   // Another copy already serving (started from another Herdr window, say) is fine; anything else on the port isn't.

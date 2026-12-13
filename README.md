@@ -41,7 +41,7 @@ layout stays as it was, and Ctrl+Shift+L switches back.
 
 - **Update:** `git pull`, then run the installer again.
 - **Remove:** delete `layouts/kanbarn.json`, `layouts/kanbarn.svg` and `mods/kanbarn/` from Herdr's folder, stop the server with
-  `hc kill kanbarn-server`, and delete `~/.kanbarn` (sandbox records and the broker's sign-ins).
+  `hc kill kanbarn-server`, and delete `~/.kanbarn` (sandbox records, the broker's sign-ins and your routines).
 - **Herdr's folder** is `~/.config/herdr-app`, or `$HERDR_APP_HOME` when that's set. The installers copy into it
   rather than link: Herdr reloads what changes in its own folder, but doesn't see edits made through a link.
 - The installers also run `npm install` in `server/`, and write `mods/kanbarn/kanbarn.json` with where this checkout
@@ -69,6 +69,7 @@ layout stays as it was, and Ctrl+Shift+L switches back.
   every 5 minutes (the endpoints refuse frequent reads). The tick
   is even pace for the time gone; *+N* means you're N points ahead of it. Amber when ahead or past 70%, red when far
   ahead or past 90%. Hover for when you'd run out at this rate.
+- **Routines** (top right): commands typed into a card's session on a schedule; see [Routines](#routines).
 - **Reviews** (top right): PRs waiting for your review and your own open ones, in the reviewer.
 - **Drag cards** between lanes, or up and down within one. The order is kept.
 - **Lanes:** **+ Add lane** at the end of the board. Double-click a lane's name to rename it. Its **⋯** moves it,
@@ -117,6 +118,48 @@ when Herdr closes. It listens only on `127.0.0.1:7710` and has two sides, each w
 - **The broker**, for sandboxes, at `/broker/*`, where each sandbox asks with its own key.
 
 From `server/`, `node bin/kanbarn.js` with no arguments lists its commands.
+
+## Routines
+
+A routine types a command or prompt into a card's session on a schedule, as you would: `/clear` first (`/new` for
+Codex), then the routine, such as `/school-briefing` or "Check the job boards for new roles". Use it for a session you
+keep for one job, like a daily briefing or a job search.
+
+- **Adding one:** **Add a routine…** on a card's menu, **Routines** in the title bar, or **Routine** in New session for
+  the card you're starting. Pick a preset schedule or type a cron line (`minute hour day month weekday`, such as
+  `30 8 * * 1-5` for weekdays at 08:30); the dialog reads it back in words, with the next three times.
+- **On the card:** a line with the routine's name and next run, amber while it waits, red when it's broken or its
+  last run failed. **Routines** lists each one with its last runs, **Run now**, **Pause**, **Edit** and **Delete**.
+- **When it's due:** Kanbarn's server runs it, so it runs while the Herdr window is closed too. A session that's
+  working or waiting on you gets half an hour to come free, then that run is skipped. A time that passes while the
+  server isn't running is recorded as missed, not caught up. **Keep the conversation** skips the `/clear`.
+- **Sandboxes:** a routine runs in whatever its card runs in, so a sandboxed card's routine stays in its sandbox.
+- **Files:** each routine is a Markdown file in `~/.kanbarn/routines`, its settings on top and the prompt below, so you
+  (or an agent) can edit it by hand. `node bin/kanbarn.js routines` in `server/` lists them; `routines run <name>`
+  runs one now.
+
+```markdown
+---
+name: School briefing
+when: 0 7-20/2 * * *
+card: tbc1f9850fa94f7f83381ac9eed7281301
+---
+/school-briefing
+```
+
+## Health
+
+When something Kanbarn leans on is wrong, the title bar shows **⚠ N to fix**; click it for every check and what
+fixes each one, with a Copy button. It checks:
+- Node.js
+- whether the installed board exists, matches this checkout, and runs from a checkout that's still there
+- whether Kanbarn's server is running current code
+- herdr-core
+- Claude, Codex, `gh`, git and VS Code
+- Docker, the sandbox router and the sign-ins
+- each routine's card
+
+The same checks run in a terminal as `node bin/kanbarn.js doctor` in `server/`.
 
 ## Sandboxed sessions (preview)
 

@@ -1,13 +1,15 @@
 // Kanbarn: a kanban board of agent sessions, as a Herdr layout. One mod draws every part; props().part says which: "top" (the title bar),
 // "board" (the lanes of session cards), "panel" (the open session's header), "menu" (a card's menu), "lane" (a lane's
-// menu) and "new" (the New session dialog). A session is a Herdr tab; its lane is kept in shared state.
+// menu), "new" (the New session dialog), "signins", "routines" and "health" (their dialogs). A session is a Herdr tab; its lane is kept in shared state.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import {
   spaces, agents, panes, run, props, exec, shared, setShared, theme, window, home, readTextFile, openOverlay,
   closeOverlay, pickFolder, knownAgents, layout, checking, setAgentOrder, appHome, writeTextFile, notify, layoutOptions,
 } from "herdr";
-import { kanbarn, openPage, openReview, openUrl, prOf } from "./local.js";
+import { ensureServer, kanbarn, openPage, openReview, openUrl, prOf } from "./local.js";
+import { cardLine, followRoutines, initRoutinesDialog, initSchedule, routinesDialog, routinesOf, scheduleFields } from "./routines.js";
+import { followHealth, healthChip, healthDialog } from "./doctor.js";
 import { NAMES, initSignins, read as readSignins, ready, signinsPanel } from "./signins.js";
 import { parseRepo, looksLikeUrl, repoName, cachedRepos, loadRepos, matchRepos, checkRepoFolder, cloneInto } from "./repos.js";
 
@@ -279,6 +281,14 @@ function openSignins() {
   openOverlay({ mod: MOD, kind: "dialog", width: 640, props: { part: "signins" } });
 }
 
+function openRoutines(tab = null) {
+  openOverlay({ mod: MOD, kind: "dialog", width: 680, props: { part: "routines", ...(tab && { tab }) } });
+}
+
+function openHealth() {
+  openOverlay({ mod: MOD, kind: "dialog", width: 680, props: { part: "health" } });
+}
+
 function newSession() {
   openOverlay({ mod: MOD, kind: "dialog", width: 520, props: { part: "new" } });
 }
@@ -288,10 +298,12 @@ export default class Kanbarn extends View {
     this.part = _props?.part ?? props()?.part;
     this.now = Date.now();
     if (this.part === "board") this.initBoard(cx);
-    else if (this.part === "menu" || this.part === "lane") this.armed = false;
+    else if (this.part === "menu" || this.part === "lane") { this.armed = false; if (this.part === "menu") followRoutines(this, cx); }
     else if (this.part === "new") this.initNew(cx);
     else if (this.part === "top") this.initTop(cx);
     else if (this.part === "signins") { this.handle = cx.focus_handle(); initSignins(this, cx, () => true); }
+    else if (this.part === "routines") initRoutinesDialog(this, cx, sessions);
+    else if (this.part === "health") { this.handle = cx.focus_handle(); followHealth(this, cx, { every: 0, soon: 0 }); }
     else cx.timer.every(30_000, (cx) => { this.now = Date.now(); cx.notify(); });
   }
 
@@ -305,11 +317,19 @@ export default class Kanbarn extends View {
     });
     if (!checking()) read(cx);
     cx.timer.every(USAGE_MS, read);
+    followHealth(this, cx);
+  }
+
+  // What the routines and health parts borrow from the board's look.
+  ui() {
+    return { button: (...a) => this.button(...a), chip: (...a) => this.chip(...a), field: (st) => this.field(st), sessions };
   }
 
   render(cx) {
     if (this.part === "top") return this.top();
     if (this.part === "signins") return this.signinsDialog();
+    if (this.part === "routines") return routinesDialog(this, this.ui());
+    if (this.part === "health") return healthDialog(this, this.ui());
     if (this.part === "board") return this.board();
     if (this.part === "panel") return this.panel();
     if (this.part === "menu") return this.menu();
@@ -328,7 +348,10 @@ export default class Kanbarn extends View {
     this.handle = cx.focus_handle();
     this.drag = null; // {id, x, y, moved, lane, before}
     this.edit = null; // {id, input}
+    followRoutines(this, cx);
     if (checking()) return;
+    // Routines run in Kanbarn's server, so it's started with the board rather than when Reviews first opens.
+    cx.spawn(() => ensureServer().catch(() => { /* Health says why */ }));
     if (!shared(LANES)) { setShared(LANES, DEFAULT_LANES); setShared(NEW_LANE, DEFAULT_LANES[0].id); }
     // The layout remembers a shown side panel across reloads; nothing is open yet, so match it.
     if (sideOpen() && !shared(OPEN)) run("layout.hide", { id: "side" });
@@ -630,6 +653,7 @@ export default class Kanbarn extends View {
       ? div().w(8).h(8).flex_none().rounded(4).bg(color).loop("opacity", { from: 0.35, to: 1, period: 1200 })
       : div().w(8).h(8).flex_none().rounded(4).when(Boolean(s.agent), (el) => el.bg(color)).when(!s.agent, (el) => el.border(1).border_color(t.dim));
     const activity = this.activity(s);
+    const routine = cardLine(this, s);
     const location = this.location(s);
     return v_flex().id(`card-${s.id}`).w_full().flex_none().gap(5).px(11).py(9).rounded(8)
       .bg(s.status === "blocked" ? t.raised : t.surface).border(1).border_color(isOpen ? t.accent : t.border)
@@ -659,6 +683,7 @@ export default class Kanbarn extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(13.5).font_semibold().text_color(t.foreground).child(s.name))
         .child(this.more(`more-${s.id}`, () => this.openMenu(s))))
       .children(activity ? [activity] : [])
+      .children(routine ? [routine] : [])
       .children(location && !compact() ? [location] : [])
       // By space, the column already says where; a session only names its folder when it has wandered off.
       .when(!compact(), (el) => el.child(h_flex().gap(6).items_center().min_w(0)
@@ -673,7 +698,7 @@ export default class Kanbarn extends View {
   }
 
   openMenu(s) {
-    const items = 5 + lanes().length;
+    const items = 6 + lanes().length;
     openOverlay({ mod: MOD, kind: "popup", width: 230, height: items * 30 + 24, props: { part: "menu", tab: s.id } });
   }
 
@@ -694,6 +719,7 @@ export default class Kanbarn extends View {
       .child(item("m-open", "Open", () => { done(); openSession(s); }))
       .child(item("m-rename", "Rename…", () => { done(); renameSession(s); }))
       .when(Boolean(s.cwd), (el) => el.child(item("m-code", "Open in VS Code", () => { done(); exec("code", ["-n", s.cwd]); })))
+      .child(item("m-routine", routinesOf(this, s.id).length ? "Edit routine…" : "Add a routine…", () => { done(); openRoutines(s.id); }))
       .child(sep())
       .children(lanes().filter((l) => l.id !== current).map((l) => item(`m-lane-${l.id}`, `Move to ${l.name}`, () => { done(); place(s.id, l.id); })))
       .child(sep())
@@ -758,6 +784,8 @@ export default class Kanbarn extends View {
           .child(div().text_size(12).text_color(t.muted).child(`${working} working`)))))
       .child(div().flex_1())
       .children(this.usageMeters())
+      .child(healthChip(this, () => openHealth()))
+      .child(noDrag(this.button("routines", "Routines", false, () => openRoutines())))
       .child(noDrag(this.button("signins", "Sign-ins", false, () => openSignins())))
       .child(noDrag(this.button("reviews", "Reviews", false, () => openPage("/reviews").catch(report("Couldn't open Reviews")))))
       .child(noDrag(this.button("new-session", "New session", true, () => newSession())));
@@ -817,6 +845,19 @@ export default class Kanbarn extends View {
       .child(noDrag(this.button("panel-close", "✕", false, () => closeSession())));
   }
 
+  // A choice among several, as the dialogs draw them.
+  chip(id, text, on, action) {
+    const t = theme();
+    return h_flex().id(id).h(28).px(10).items_center().rounded(7).border(1)
+      .border_color(on ? t.accent : t.input).bg(on ? t.selected : t.raised).text_size(12.5).text_color(t.foreground)
+      .cursor_pointer().on_click((_e, cx) => { action(); cx.notify(); }).child(text);
+  }
+
+  field(state) {
+    const t = theme();
+    return Input.new(state).h(34).px(10).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.8).text_color(t.foreground);
+  }
+
   button(id, label, primary, action) {
     const t = theme();
     return h_flex().id(id).flex_none().h(28).px(12).items_center().rounded(7).border(1)
@@ -844,6 +885,8 @@ export default class Kanbarn extends View {
     this.noGithubOk = false; // Start pressed once for a sandbox without GitHub
     this.awsProfile = null;
     this.lane = newLane();
+    this.withRoutine = false; // a routine for the new card, set up below the lane
+    this.routinePrompt = InputState.new({ value: "", placeholder: "A command such as /school-briefing, or a prompt" });
     // Both always offered: a sandbox has both built in, even when this computer has only one.
     this.agentsList = [
       { key: "claude", name: "Claude", run: ["claude"], installed: null },
@@ -948,6 +991,9 @@ export default class Kanbarn extends View {
           }
         }
         const lane = this.lane;
+        const routine = this.withRoutine ? { prompt: this.routinePrompt.value().trim(), when: this.schedule.input.value().trim() } : null;
+        if (routine && !routine.prompt) throw new Error("Say what the routine types, or turn the routine off.");
+        if (routine && this.schedule.read && !this.schedule.read.ok) throw new Error(`The routine's schedule: ${this.schedule.read.error}`);
         if (!this.sandboxed && this.agent.installed === false) throw new Error(`${this.agent.name} isn't installed on this computer: pick In a sandbox, or install it first.`);
         if (this.sandboxed) {
           const r = ready(this, this.agent.key);
@@ -960,12 +1006,19 @@ export default class Kanbarn extends View {
             return;
           }
         }
+        let started;
         if (this.sandboxed) {
           this.status = "Starting the sandbox…";
           cx.notify();
-          await startSandboxSession({ folder, name, argv: [this.agent.key === "codex" ? "codex" : "claude"], lane, awsProfile: this.awsProfile });
+          started = await startSandboxSession({ folder, name, argv: [this.agent.key === "codex" ? "codex" : "claude"], lane, awsProfile: this.awsProfile });
         } else {
-          await startSession({ folder, name, argv: this.agent?.run ?? ["claude"], lane });
+          started = await startSession({ folder, name, argv: this.agent?.run ?? ["claude"], lane });
+        }
+        if (routine && started?.tab) {
+          const cardName = name || folder.split(/[\\/]/).filter(Boolean).pop() || folder;
+          try {
+            await kanbarn(["routines", "add", "--name", cardName, "--when", routine.when, "--prompt", routine.prompt, "--card", started.tab, "--card-name", cardName, "--json"], 20_000);
+          } catch (e) { report("The session started, but its routine wasn't saved")(e); }
         }
         setShared(LAST_FOLDER, folder);
         closeOverlay(props().overlay);
@@ -982,10 +1035,8 @@ export default class Kanbarn extends View {
     const t = theme();
     const p = props() ?? {};
     const label = (text) => div().pt(14).pb(6).text_size(11.5).text_color(t.dim).child(text);
-    const field = (state) => Input.new(state).h(34).px(10).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.8).text_color(t.foreground);
-    const choice = (id, text, on, action) => h_flex().id(id).h(28).px(10).items_center().rounded(7).border(1)
-      .border_color(on ? t.accent : t.input).bg(on ? t.selected : t.raised).text_size(12.5).text_color(t.foreground)
-      .cursor_pointer().on_click((_e, cx) => { action(); cx.notify(); }).child(text);
+    const field = (state) => this.field(state);
+    const choice = (...a) => this.chip(...a);
     return v_flex().id("new").track_focus(this.handle)
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
       .w_full().p(18).bg(t.popover).text_color(t.foreground)
@@ -1021,6 +1072,20 @@ export default class Kanbarn extends View {
       .when(this.sandboxed, (el) => el.child(this.sandboxNotes()))
       .child(label("Lane"))
       .child(h_flex().flex_wrap().gap(8).children(lanes().map((l) => choice(`lane-${l.id}`, l.name, this.lane === l.id, () => { this.lane = l.id; }))))
+      .child(label("Routine (optional)"))
+      .child(h_flex().gap(8)
+        .child(choice("routine-off", "None", !this.withRoutine, () => { this.withRoutine = false; }))
+        .child(h_flex().id("routine-on").h(28).px(10).items_center().rounded(7).border(1)
+          .border_color(this.withRoutine ? t.accent : t.input).bg(this.withRoutine ? t.selected : t.raised).text_size(12.5).text_color(t.foreground)
+          .cursor_pointer().on_click((_e, cx) => {
+            if (!this.schedule) initSchedule(this, cx);
+            this.withRoutine = true;
+            cx.notify();
+          }).child("Run something on a schedule")))
+      .when(this.withRoutine && Boolean(this.schedule), (el) => el.child(v_flex().pt(8).gap(8)
+        .child(div().text_size(11.5).text_color(t.dim).child("Typed into this session on a schedule, after /clear. Manage it later under Routines."))
+        .child(field(this.routinePrompt).font_family("JetBrains Mono"))
+        .child(scheduleFields(this, this.ui()))))
       .when(Boolean(this.error), (el) => el.child(div().pt(12).text_size(12).text_color(t.ansi1).child(this.error)))
       .child(h_flex().pt(20).gap(8).justify_end()
         .child(this.button("new-cancel", "Cancel", false, () => closeOverlay(p.overlay)))

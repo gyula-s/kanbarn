@@ -14,6 +14,7 @@ import * as signins from './signins.js';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN_FILE = path.join(DATA_DIR, 'web-token');
 const COOKIE = 'kanbarn_auth';
+const STARTED = new Date().toISOString();
 
 function loadToken() {
   try {
@@ -94,6 +95,8 @@ export function mount(app) {
   app.use('/vendor/plex-sans', express.static(mod('@fontsource/ibm-plex-sans')));
   app.use('/vendor/plex-mono', express.static(mod('@fontsource/ibm-plex-mono')));
   review.routes(app, route);
+  // For `kanbarn doctor`: which checkout this server runs, and since when (it keeps the code it started with).
+  app.get('/api/health', route(() => ({ startedAt: STARTED, root: path.dirname(ROOT), pid: process.pid })));
   app.get('/api/reviews/mine', route(() => mine()));
   app.get('/api/signins', route(() => signins.all()));
   app.post('/api/signins/:kind/start', route((req) => signins.start(req.params.kind)));
