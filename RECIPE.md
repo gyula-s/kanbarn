@@ -99,8 +99,10 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   conversation first* / *Keep the conversation*, *Active* / *Paused*), Cancel and Save. Esc in the form goes back to
   the list (or closes, when it was opened from a card).
 - **Health** opens a dialog of checks grouped Kanbarn, Herdr, Tools, Sandboxes, Routines: a mark (✓ `done`, ! `blocked`,
-  ✗ `ansi1`, – `dim`), the title and detail, and under a problem its fix in mono with a **Copy** button; **Check
-  again** and **Done**.
+  ✗ `ansi1`, – `dim`), the title and detail, and under a problem its advice in `muted` text and the command that fixes
+  it in mono with a **Copy** button (a check's `fix` is only ever a command to paste; words go in its `hint`); **Check
+  again** and **Done**. The server check compares the running server's code fingerprint (`/api/health`) with the
+  files now, by content, so an edit warns and switching branches and back doesn't.
 - **Sandboxes end with their space**: End session on a sandbox's last tab closes its space; every minute the board
   removes sandboxes (`kanbarn sandbox rm`) whose machine is connected but has no space, once they're 5 minutes old.
 - **Server**: the board starts it when it opens (routines run there, and keep running with the window closed), and

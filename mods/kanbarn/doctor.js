@@ -15,16 +15,16 @@ const reading = () => shared(HEALTH) ?? null;
 // What a quick look leaves out (server/lib/doctor.js SLOW_GROUPS): those keep their last full reading.
 const SLOW_GROUPS = ["Tools", "Sandboxes"];
 const GROUPS = ["Kanbarn", "Herdr", "Tools", "Sandboxes", "Routines"];
-const installHint = () => (window()?.platform === "windows" ? ".\\install.ps1, from your Kanbarn checkout" : "./install.sh, from your Kanbarn checkout");
+const install = () => ({ fix: window()?.platform === "windows" ? ".\\install.ps1" : "./install.sh", hint: "Run it in your Kanbarn checkout" });
 
 // Why `kanbarn` can't run, as a check of its own. Nothing in here may throw: it's what explains a broken install.
 async function whyBroken(message) {
   let root = null;
   try { root = JSON.parse((await readTextFile(`${appHome()}/mods/kanbarn/kanbarn.json`)) || "{}").root ?? null; } catch { /* missing or corrupt */ }
-  if (!root) return { id: "installed", group: "Kanbarn", title: "Board installed", level: "fail", detail: "The board doesn't know where Kanbarn is.", fix: installHint() };
+  if (!root) return { id: "installed", group: "Kanbarn", title: "Board installed", level: "fail", detail: "The board doesn't know where Kanbarn is.", ...install() };
   const there = await readTextFile(`${root}/server/bin/kanbarn.js`).catch(() => null);
-  if (!there) return { id: "installed", group: "Kanbarn", title: "Board installed", level: "fail", detail: `The board runs Kanbarn from ${root}, which isn't there any more.`, fix: installHint() };
-  return { id: "run", group: "Kanbarn", title: "Running kanbarn", level: "fail", detail: message, fix: /node/i.test(message) ? "Install Node.js 20 or later" : installHint() };
+  if (!there) return { id: "installed", group: "Kanbarn", title: "Board installed", level: "fail", detail: `The board runs Kanbarn from ${root}, which isn't there any more.`, ...install() };
+  return { id: "run", group: "Kanbarn", title: "Running kanbarn", level: "fail", detail: message, ...(/node/i.test(message) ? { hint: "Install Node.js 20 or later" } : install()) };
 }
 
 // A quick reading keeps the slow groups' checks from the last full one.
@@ -108,12 +108,15 @@ export function healthDialog(view, ui) {
     list.child(div().pt(8).text_size(11.5).font_semibold().text_color(t.muted).child(g));
     for (const c of checks.filter((x) => x.group === g)) {
       const [m, color] = mark[c.level] ?? mark.off;
+      // A fix is a command to paste, so it gets Copy; a hint is advice in words.
       const fix = c.fix && c.level !== "ok" ? c.fix : null;
+      const hint = c.hint && c.level !== "ok" ? c.hint : null;
       list.child(h_flex().id(`check-${c.id}`).gap(8).items_start().py(3)
         .child(div().w(14).flex_none().text_size(12.5).font_semibold().text_color(color).child(m))
         .child(v_flex().flex_1().min_w(0).gap(2)
           .child(h_flex().gap(6).child(div().flex_none().text_size(12.5).text_color(t.foreground).child(c.title))
             .child(div().min_w(0).text_size(12).text_color(c.level === "ok" || c.level === "off" ? t.dim : color).child(c.detail ?? "")))
+          .when(Boolean(hint), (el) => el.child(div().text_size(11.5).text_color(t.muted).child(hint)))
           .when(Boolean(fix), (el) => el.child(h_flex().gap(6).items_center()
             .child(div().min_w(0).truncate().font_family("JetBrains Mono").text_size(11).text_color(t.muted).child(fix))
             .child(div().id(`copy-${c.id}`).flex_none().px(6).rounded(4).bg(t.raised).text_size(11).text_color(t.accent).cursor_pointer()
