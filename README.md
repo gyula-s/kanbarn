@@ -124,15 +124,21 @@ From `server/`, `node bin/kanbarn.js` with no arguments lists its commands.
 machine and runs the session's terminals inside it, so the assistant can install, delete and run what it likes there
 without reaching the rest of your computer. Its edits land in your folder as usual, since the folder is shared.
 
-**Starting one.** In **New session**, pick **In a sandbox** under *Where it runs*. The dialog shows what the sandbox
-will be able to use, with **Sign in…** beside anything missing. The first sandbox builds the image in `docker/`,
-which takes a few minutes; later ones start in seconds. Its card shows a **⬢ sandbox** chip.
+**Starting one.** In **New session**, pick **In a sandbox** under *Where it runs*. The dialog shows the sign-ins the
+sandbox will use; if one is missing, it sends you to **Sign-ins** to sign in. Start needs the assistant signed in; without GitHub it asks once
+more (**Start without GitHub**). The first sandbox builds the image in `docker/`, which takes a few minutes; later
+ones start in seconds. Its card shows a **⬢ sandbox** chip, and Claude starts straight away: the folder is trusted,
+since it's the only one the sandbox can see.
 
-**How it signs in.** Not with your logins: those never enter a container. Kanbarn's **broker** keeps its own:
-- **Claude, ChatGPT and GitHub:** sign it in once each, with **Sign in…** in the dialog (or
-  `node bin/kanbarn.js login claude|codex|github` in `server/`). Each sign-in runs in a throwaway container and is
-  kept in `~/.kanbarn/broker-home`, apart from your own. In the sandbox, `git push` and `gh` use the broker's GitHub
-  sign-in, and commits are made under its name.
+**How it signs in.** Not with your logins: those never enter a container. Kanbarn's **broker** keeps its own, and
+**Sign-ins** (top right) is where you manage them: sign in, sign in again when one expires or needs more access, or
+sign out.
+- **Claude, ChatGPT and GitHub:** sign in once each. **Sign in** opens the provider's page in your browser; GitHub
+  and ChatGPT then show a code to enter there, and Claude's page gives you a code to paste back into the dialog.
+  Each sign-in runs in a throwaway container and is kept in `~/.kanbarn/broker-home`, apart from your own. In the
+  sandbox, `git push` and `gh` use the broker's GitHub sign-in, and commits are made under its name.
+- **Running sandboxes keep up:** each one takes the broker's sign-ins every minute, and every session takes them as it
+  starts, so signing in (or again) never means starting a sandbox over.
 - **AWS (optional):** pick one of your profiles in the dialog, and the sandbox gets short-lived keys for it.
 - **One key per sandbox:** each sandbox asks the broker with its own key. Ending the sandbox makes the key worthless.
 

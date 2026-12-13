@@ -66,9 +66,17 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   Then `gh repo clone <repo> <folder>`: into the folder itself, never a subfolder. The session starts as a new tab
   in the space that already has that folder, else a new space, and lands in the chosen lane.
   *Where it runs*: On this computer, or In a sandbox, which explains what a sandbox is and lists the broker's sign-ins
-  for the chosen assistant and GitHub (a `done` dot, or a `blocked` one with **Sign in…**, which runs
-  `kanbarn login <kind>` in a new tab shown in the side panel), plus None or one of your AWS profiles. Start runs
-  `kanbarn sandbox create`, then `space.new` on its machine.
+  for the chosen assistant and GitHub, read-only (a dot and the account; `signins.js` without buttons), with a
+  `blocked` note and **Go to Sign-ins** (closes this dialog, opens that one) when one is missing, plus None or one of
+  your AWS profiles. Start refuses until the assistant is signed in, and without GitHub turns into "Start without
+  GitHub" for a second press. It runs `kanbarn sandbox create`, then `space.new` on its machine (retried while the
+  window hasn't heard of the new machine yet).
+- **Sign-ins** (title bar) opens a 640px dialog: a row each for Claude, ChatGPT (Codex) and GitHub with a status dot
+  (`done`, `blocked`, `working` while signing in), the account or "Not signed in", and Sign in / Sign in again / Sign
+  out (second click confirms). Signing in runs in the server (`kanbarn signin <kind> start`), and the page opens in
+  the browser as soon as the server has its link. GitHub and ChatGPT then show their code in 16px mono; Claude shows
+  an input for the code its page gives back. The panel reads `kanbarn signins` every 1.5s while one is under way,
+  every 15s otherwise, and only while it's on screen.
 - **Sandboxes end with their space**: End session on a sandbox's last tab closes its space; every minute the board
   removes sandboxes (`kanbarn sandbox rm`) whose machine is connected but has no space, once they're 5 minutes old.
 - **Reviewer**: Review, Reviews and a Cmd-clicked PR link (`link.js`, when the *PR links from terminals* option is
@@ -85,7 +93,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   900px), which holds block `panel` (44px) and block `work` (`{tab: "active", pane: {...}}`).
 - **One mod**, `mods/kanbarn` (`mod.json`: `place: none` and a `link_handlers` rule for GitHub PR links), drawing
   every part from `props().part`: `top`, `board`, `panel` in the layout; `menu`, `lane`, `space` as popups; `new` as
-  a dialog. `repos.js` holds the GitHub repo listing and folder checks, `local.js` starts and calls Kanbarn's server,
+  a dialog. `repos.js` holds the GitHub repo listing and folder checks, `local.js` starts and calls Kanbarn's server, `signins.js` is the sign-ins panel,
   `link.js` handles PR links, `spinner.svg` is the spinner. The installer writes `kanbarn.json` (`{root}`: the
   checkout) beside them.
 - **Server** `server/` (Node, Express): the reviewer pages and API behind a cookie, `/broker/*` behind per-sandbox

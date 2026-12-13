@@ -11,6 +11,18 @@ export function openUrl(url) {
   return exec(platform === "macos" ? "open" : "xdg-open", [url]);
 }
 
+// Puts text on the clipboard with the system's own tool: mods have no clipboard of their own, and Herdr's text isn't
+// selectable. The text goes in as an argument, never as shell code.
+export async function copyText(text) {
+  const platform = window()?.platform;
+  const r = platform === "macos"
+    ? await exec("osascript", ["-e", "on run argv", "-e", "set the clipboard to item 1 of argv", "-e", "end run", String(text)], { timeout: 5_000 })
+    : platform === "windows"
+      ? await exec("powershell", ["-NoProfile", "-Command", "Set-Clipboard -Value $args[0]", String(text)], { timeout: 10_000 })
+      : await exec("sh", ["-c", 'printf %s "$1" | (wl-copy 2>/dev/null || xclip -selection clipboard 2>/dev/null || xsel -b)', "sh", String(text)], { timeout: 5_000 });
+  if (r.code !== 0) throw new Error(r.stderr.trim() || "Couldn't copy");
+}
+
 // A GitHub PR link (any page of it) as {repo, number}; null for anything else.
 export function prOf(url) {
   const m = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/.exec(String(url ?? ""));
@@ -61,14 +73,3 @@ export async function openPage(path) {
 }
 
 export const openReview = ({ repo, number }) => openPage(`/review/${repo}/${number}`);
-
-// Runs `kanbarn <args>` in a new terminal tab (for the broker's sign-ins, which ask you things), started in the space
-// that already has the server's folder, or a new one; returns the tab's id.
-export async function kanbarnInTab(args, name) {
-  const dir = await serverDir();
-  const argv = ["node", "bin/kanbarn.js", ...args];
-  const r = await exec("herdr-app", ["do", "space.new", JSON.stringify({ folder: dir, argv, tab: name, focus: false })], { timeout: 20_000 });
-  const out = JSON.parse(r.stdout || "{}");
-  if (r.code !== 0 || out.error) throw new Error(out.error || r.stderr.trim() || "Couldn't open a terminal");
-  return out.tab;
-}

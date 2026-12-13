@@ -9,6 +9,7 @@ import express from 'express';
 import { rest } from './gh.js';
 import { DATA_DIR, PORT } from './paths.js';
 import * as review from './review.js';
+import * as signins from './signins.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN_FILE = path.join(DATA_DIR, 'web-token');
@@ -54,6 +55,9 @@ function auth(req, res, next) {
     return res.redirect(req.path);
   }
   if (matches(cookieToken(req))) return next();
+  // The `kanbarn` command (and so the board) sends the token itself; it's read from a file only you can read.
+  const bearer = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
+  if (matches(bearer)) return next();
   res.status(401).type('text').send("Open this from Kanbarn's board: its Reviews button, or a card's Review button. (Or run `kanbarn url`.)");
 }
 
@@ -91,4 +95,9 @@ export function mount(app) {
   app.use('/vendor/plex-mono', express.static(mod('@fontsource/ibm-plex-mono')));
   review.routes(app, route);
   app.get('/api/reviews/mine', route(() => mine()));
+  app.get('/api/signins', route(() => signins.all()));
+  app.post('/api/signins/:kind/start', route((req) => signins.start(req.params.kind)));
+  app.post('/api/signins/:kind/code', route((req) => signins.code(req.params.kind, req.body?.code)));
+  app.post('/api/signins/:kind/cancel', route((req) => signins.cancel(req.params.kind)));
+  app.post('/api/signins/:kind/logout', route((req) => signins.logout(req.params.kind)));
 }

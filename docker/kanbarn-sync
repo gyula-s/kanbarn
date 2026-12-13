@@ -1,0 +1,18 @@
+#!/bin/sh
+# Keeps this sandbox's sign-ins in step with the broker: its assistant's (Claude or Codex) and GitHub's.
+#   --once  sync now, say on stderr what the broker isn't signed in to, exit 1 if it's the assistant
+#   (none)  sync every minute, quietly, for as long as the sandbox runs
+set -u
+assistant() {
+  if [ "${KANBARN_AGENT:-claude}" = codex ]; then kanbarn-sync-codex --once; else kanbarn-sync-claude --once; fi
+}
+if [ "${1:-}" = --once ]; then
+  ok=0
+  assistant || { ok=1; echo "kanbarn: the broker isn't signed in to ${KANBARN_AGENT:-claude} yet: use Sign-ins on Kanbarn's board." >&2; }
+  kanbarn-sync-github || echo "kanbarn: the broker isn't signed in to GitHub, so git push and gh won't work here yet." >&2
+  exit $ok
+fi
+while sleep 60; do
+  assistant >/dev/null 2>&1
+  kanbarn-sync-github >/dev/null 2>&1
+done

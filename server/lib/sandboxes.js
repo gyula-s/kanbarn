@@ -136,9 +136,10 @@ export async function create({ dir, agent = 'claude', awsProfile = null }) {
     await waitReady(container);
     const add = await cmd('hc', ['machine', 'add', '--via', `docker exec -i ${container} sh -c`, '--name', machine, '--install', '--json'], { timeout: 5 * 60_000 });
     if (!add.ok) throw fail(`hc machine add: ${add.stderr || add.stdout}`, 500);
-    const argv = agent === 'codex'
+    // kanbarn-run takes the broker's latest sign-ins first, so one made after the sandbox started still counts.
+    const argv = ['kanbarn-run', ...(agent === 'codex'
       ? ['codex', '--no-alt-screen']
-      : ['claude', ...(shared ? ['--plugin-dir', `${SHARED_IN_CONTAINER}/plugin`] : [])];
+      : ['claude', ...(shared ? ['--plugin-dir', `${SHARED_IN_CONTAINER}/plugin`] : [])])];
     return { ...record, container, machine, argv };
   } catch (err) {
     await remove(id).catch(() => {});

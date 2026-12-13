@@ -1,6 +1,6 @@
 #!/bin/sh
-# Pulls the broker's sign-ins into this sandbox, then runs the session's command.
-# Only the session's own assistant is synced from the broker.
+# Sets up this sandbox (Codex's skills, the broker's sign-ins and a loop that keeps them current), then runs the
+# container's command. Each session's own command goes through kanbarn-run.
 if [ "${KANBARN_AGENT:-claude}" = codex ]; then
   mkdir -p "$CODEX_HOME"
   # Codex reads its home's AGENTS.md in every conversation.
@@ -19,33 +19,10 @@ if [ "${KANBARN_AGENT:-claude}" = codex ]; then
     done
     ln -sf "$KANBARN_SHARED_DIR/codex.config.toml" "$CODEX_HOME/$KANBARN_CODEX_PROFILE.config.toml"
   fi
-  if kanbarn-sync-codex --once; then
-    kanbarn-sync-codex &
-  else
-    echo "kanbarn: the broker isn't signed in to ChatGPT; log in inside this sandbox if asked." >&2
-  fi
-elif kanbarn-sync-claude --once; then
-  kanbarn-sync-claude &
-else
-  echo "kanbarn: the broker isn't signed in to Claude; log in inside this sandbox if asked." >&2
 fi
 
-if creds=$(kanbarn-cred github 2>/dev/null); then
-  token=$(printf '%s' "$creds" | jq -r .token)
-  login=$(printf '%s' "$creds" | jq -r .login)
-  umask 077
-  printf 'https://%s:%s@github.com\n' "$login" "$token" > "$HOME/.git-credentials"
-  git config --global credential.https://github.com.helper store
-  # So the in-sandbox gh reports itself signed in as the broker's account.
-  mkdir -p "$HOME/.config/gh"
-  printf 'github.com:\n    users:\n        %s:\n            oauth_token: %s\n    git_protocol: https\n    oauth_token: %s\n    user: %s\n' \
-    "$login" "$token" "$token" "$login" > "$HOME/.config/gh/hosts.yml"
-  umask 022
-  # In git's config rather than the environment: terminals opened later don't inherit this script's.
-  git config --global user.name "$(printf '%s' "$creds" | jq -r .name)"
-  git config --global user.email "$(printf '%s' "$creds" | jq -r .email)"
-else
-  echo "kanbarn: the broker isn't signed in to GitHub; git push and gh won't authenticate." >&2
-fi
+# The broker's sign-ins, now and every minute after: one made after this sandbox started still reaches it.
+kanbarn-sync --once
+kanbarn-sync &
 
 exec "$@"

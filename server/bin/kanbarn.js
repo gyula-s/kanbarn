@@ -15,6 +15,10 @@ kanbarn usage [--json]           your Claude and ChatGPT plan usage (5-hour and 
 kanbarn login claude|codex|github
                                  sign the broker in (in a container, never your own login)
 kanbarn logout claude|codex|github
+kanbarn signins [--json]         the sign-ins as the running server has them, with any sign-in in progress
+kanbarn signin claude|codex|github start|cancel|logout
+kanbarn signin claude code <code>
+                                 drive a sign-in in the running server (what the board's Sign-ins dialog does)
 kanbarn sandbox create --dir <folder> [--agent claude|codex] [--aws-profile <name>] [--json]
 kanbarn sandbox ls [--json]
 kanbarn sandbox rm <id>`;
@@ -27,6 +31,30 @@ async function usage() {
   const line = (x) => (x.windows ? Object.entries(x.windows).map(([k, w]) => `${k} ${Math.round(w.utilization)}%`).join('  ') : x.state)
     + (x.windows && x.state !== 'ok' ? ` (${x.state}, last known)` : '');
   out(u, (v) => `Claude: ${line(v.claude)}\nChatGPT: ${line(v.chatgpt)}`);
+}
+
+// Asks the running server, with the token only you can read; the board's Sign-ins dialog works through this.
+async function api(method, p, body) {
+  const fs = await import('node:fs');
+  const { DATA_DIR, PORT } = await import('../lib/paths.js');
+  let token;
+  try { token = fs.readFileSync(`${DATA_DIR}/web-token`, 'utf8').trim(); } catch { throw new Error("Kanbarn's server hasn't run yet"); }
+  let res;
+  try {
+    res = await fetch(`http://127.0.0.1:${PORT}${p}`, {
+      method, signal: AbortSignal.timeout(60_000),
+      headers: { Authorization: `Bearer ${token}`, ...(body && { 'Content-Type': 'application/json' }) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch { throw new Error("Kanbarn's server isn't running"); }
+  const value = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(value.error || `HTTP ${res.status}`);
+  return value;
+}
+
+async function signin(kind, action, value) {
+  if (!['start', 'cancel', 'logout', 'code'].includes(action)) throw new Error('Say start, cancel, logout or code');
+  out(await api('POST', `/api/signins/${kind}/${action}`, action === 'code' ? { code: value } : {}), (v) => JSON.stringify(v));
 }
 
 const [cmd, ...rest] = process.argv.slice(2);
@@ -98,6 +126,8 @@ try {
   } else if (cmd === 'url') console.log((await import('../lib/web.js')).pageUrl(rest[0] || '/reviews'));
   else if (cmd === 'usage') await usage();
   else if (cmd === 'status') await status();
+  else if (cmd === 'signins') out(await api('GET', '/api/signins'), (v) => JSON.stringify(v, null, 2));
+  else if (cmd === 'signin') await signin(rest[0], rest[1], rest[2]);
   else if (cmd === 'login') await login(rest[0]);
   else if (cmd === 'logout') { await SIGN_INS[rest[0]]?.logout(); console.log('Signed out.'); }
   else if (cmd === 'sandbox') await sandbox(rest[0]);

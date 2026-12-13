@@ -1,0 +1,21 @@
+#!/bin/sh
+# Sets git and gh up with the broker's GitHub sign-in; exits 1 when the broker has none. Run once at start-up and
+# then every minute by kanbarn-sync, so it only writes when the token has changed.
+set -u
+creds=$(kanbarn-cred github 2>/dev/null) || exit 1
+token=$(printf '%s' "$creds" | jq -r '.token // empty')
+login=$(printf '%s' "$creds" | jq -r '.login // empty')
+[ -n "$token" ] || exit 1
+line="https://$login:$token@github.com"
+[ "$(cat "$HOME/.git-credentials" 2>/dev/null)" = "$line" ] && exit 0
+umask 077
+printf '%s\n' "$line" > "$HOME/.git-credentials"
+git config --global credential.https://github.com.helper store
+# So the in-sandbox gh reports itself signed in as the broker's account.
+mkdir -p "$HOME/.config/gh"
+printf 'github.com:\n    users:\n        %s:\n            oauth_token: %s\n    git_protocol: https\n    oauth_token: %s\n    user: %s\n' \
+  "$login" "$token" "$token" "$login" > "$HOME/.config/gh/hosts.yml"
+umask 022
+# In git's config rather than the environment: terminals opened later don't inherit this script's.
+git config --global user.name "$(printf '%s' "$creds" | jq -r .name)"
+git config --global user.email "$(printf '%s' "$creds" | jq -r .email)"

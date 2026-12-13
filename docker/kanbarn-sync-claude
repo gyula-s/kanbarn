@@ -1,9 +1,7 @@
 #!/bin/sh
 # Copies the broker's Claude sign-in into this sandbox.
-#   --once  write credentials and .claude.json, then exit (run at startup)
-#   (none)  keep running, re-syncing credentials every 2 minutes. The broker rotates the
-#           token when it refreshes and the old one dies at once, so a startup snapshot
-#           would go stale while the session is still open.
+#   --once  write credentials, and .claude.json when the account changed, then exit (kanbarn-sync runs it every
+#           minute: the broker rotates the token when it refreshes and the old one dies at once)
 set -u
 CREDS="$HOME/.claude/.credentials.json"
 CONFIG="$HOME/.claude.json"
@@ -22,19 +20,15 @@ sync_credentials() {
   printf '%s' "$reply" | jq '.credentials' | write_atomic "$CREDS"
 }
 
-if [ "${1:-}" = --once ]; then
-  sync_credentials || exit 1
-  # Keep this sandbox's own folder trust and MCP servers; take the account from the broker.
-  if [ -f "$CONFIG" ]; then
-    printf '%s' "$reply" | jq --slurpfile local "$CONFIG" \
-      '.config + {projects: ($local[0].projects // {}), mcpServers: ($local[0].mcpServers // {})}' |
-      write_atomic "$CONFIG"
-  else
-    printf '%s' "$reply" | jq '.config' | write_atomic "$CONFIG"
-  fi
-  exit 0
+sync_credentials || exit 1
+# Keep this sandbox's own folder trust and MCP servers; take the account from the broker. Only when the account
+# changes: a running Claude keeps its own state in this file.
+account=$(printf '%s' "$reply" | jq -r '.config.oauthAccount.accountUuid // empty')
+[ -n "$account" ] && [ "$(jq -r '.oauthAccount.accountUuid // empty' "$CONFIG" 2>/dev/null)" = "$account" ] && exit 0
+if [ -f "$CONFIG" ]; then
+  printf '%s' "$reply" | jq --slurpfile local "$CONFIG" \
+    '.config + {projects: ($local[0].projects // {}), mcpServers: ($local[0].mcpServers // {})}' |
+    write_atomic "$CONFIG"
+else
+  printf '%s' "$reply" | jq '.config' | write_atomic "$CONFIG"
 fi
-
-while sleep 120; do
-  sync_credentials || true
-done

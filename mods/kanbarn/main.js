@@ -7,7 +7,8 @@ import {
   spaces, agents, panes, run, props, exec, shared, setShared, theme, window, home, readTextFile, openOverlay,
   closeOverlay, pickFolder, knownAgents, layout, checking, setAgentOrder, appHome, writeTextFile, notify, layoutOptions,
 } from "herdr";
-import { kanbarn, kanbarnInTab, openPage, openReview, openUrl, prOf } from "./local.js";
+import { kanbarn, openPage, openReview, openUrl, prOf } from "./local.js";
+import { NAMES, initSignins, read as readSignins, ready, signinsPanel } from "./signins.js";
 import { parseRepo, looksLikeUrl, repoName, cachedRepos, loadRepos, matchRepos, checkRepoFolder, cloneInto } from "./repos.js";
 
 const MOD = "kanbarn";
@@ -218,6 +219,28 @@ function renameSession(s) {
   });
 }
 
+// A new sandbox on the folder, and a session in it. Arguments after the command in `argv` (such as `--resume <id>`)
+// are added to the sandbox's own command for its assistant.
+async function startSandboxSession({ folder, name, argv, lane, awsProfile = null }) {
+  const agent = argv?.[0] === "codex" ? "codex" : "claude";
+  const args = ["sandbox", "create", "--dir", folder, "--agent", agent, "--json", ...(awsProfile ? ["--aws-profile", awsProfile] : [])];
+  // The first one builds the sandbox image, which takes a few minutes.
+  const box = JSON.parse(await kanbarn(args, 30 * 60_000));
+  const run = [...box.argv, ...(argv ?? []).slice(1)];
+  const spec = JSON.stringify({ machine: box.machine, folder, argv: run, focus: false, ...(name && { tab: name }) });
+  // The window hears of a new machine a moment after hc adds it; until then space.new says it has no such machine.
+  let r, out;
+  for (let i = 0; i < 30; i++) {
+    r = await exec("herdr-app", ["do", "space.new", spec]);
+    out = JSON.parse(r.stdout || "{}");
+    if (!/no machine called/.test(out.error ?? "")) break;
+    await exec("node", ["-e", "setTimeout(() => {}, 1000)"], { timeout: 5_000 });
+  }
+  if (r.code !== 0 || out.error) throw new Error(`The sandbox is ready but its session didn't start: ${out.error || r.stderr.trim()}`);
+  if (out.tab && lane) moveTo(out.tab, lane);
+  return out;
+}
+
 // Starts an assistant in a folder: a new tab in the space that already has that folder, otherwise a new space.
 // `made` maps folders to spaces made earlier in the same batch, which spaces() may not list yet.
 async function startSession({ folder, name, argv, lane }, made = new Map()) {
@@ -245,11 +268,15 @@ async function importSessions() {
   const made = new Map();
   const failed = [];
   for (const item of list) {
-    try { await startSession(item, made); } catch (e) { failed.push(`${item.name}: ${e.message ?? e}`); }
+    try { await (item.sandbox ? startSandboxSession(item) : startSession(item, made)); } catch (e) { failed.push(`${item.name}: ${e.message ?? e}`); }
   }
   notify(failed.length
     ? { title: `Imported ${list.length - failed.length} of ${list.length} sessions`, body: failed.join("\n"), level: "warning" }
     : { title: `Imported ${list.length} sessions`, level: "success" });
+}
+
+function openSignins() {
+  openOverlay({ mod: MOD, kind: "dialog", width: 640, props: { part: "signins" } });
 }
 
 function newSession() {
@@ -264,6 +291,7 @@ export default class Kanbarn extends View {
     else if (this.part === "menu" || this.part === "lane") this.armed = false;
     else if (this.part === "new") this.initNew(cx);
     else if (this.part === "top") this.initTop(cx);
+    else if (this.part === "signins") { this.handle = cx.focus_handle(); initSignins(this, cx, () => true); }
     else cx.timer.every(30_000, (cx) => { this.now = Date.now(); cx.notify(); });
   }
 
@@ -281,6 +309,7 @@ export default class Kanbarn extends View {
 
   render(cx) {
     if (this.part === "top") return this.top();
+    if (this.part === "signins") return this.signinsDialog();
     if (this.part === "board") return this.board();
     if (this.part === "panel") return this.panel();
     if (this.part === "menu") return this.menu();
@@ -729,6 +758,7 @@ export default class Kanbarn extends View {
           .child(div().text_size(12).text_color(t.muted).child(`${working} working`)))))
       .child(div().flex_1())
       .children(this.usageMeters())
+      .child(noDrag(this.button("signins", "Sign-ins", false, () => openSignins())))
       .child(noDrag(this.button("reviews", "Reviews", false, () => openPage("/reviews").catch(report("Couldn't open Reviews")))))
       .child(noDrag(this.button("new-session", "New session", true, () => newSession())));
   }
@@ -811,7 +841,7 @@ export default class Kanbarn extends View {
     this.confirmed = false; // Start pressed once over a warning
     this.status = null;
     this.sandboxed = false;
-    this.broker = null; // `kanbarn status`, read when Sandbox is ticked: {claude, codex, github, aws} or {error}
+    this.noGithubOk = false; // Start pressed once for a sandbox without GitHub
     this.awsProfile = null;
     this.lane = newLane();
     // Both always offered: a sandbox has both built in, even when this computer has only one.
@@ -823,6 +853,7 @@ export default class Kanbarn extends View {
     this.error = null;
     this.busy = false;
     this.handle = cx.focus_handle();
+    initSignins(this, cx, () => this.sandboxed);
     this.name.on("submit", (_e, cx) => this.create(cx));
     this.folder.on("submit", (_e, cx) => this.create(cx));
     this.repo.on("submit", (_e, cx) => { this.repoOpen = false; this.create(cx); });
@@ -860,29 +891,10 @@ export default class Kanbarn extends View {
 
   toggleSandbox(cx) {
     this.sandboxed = !this.sandboxed;
-    if (this.sandboxed) this.readBroker(cx);
+    this.noGithubOk = false;
+    this.error = null;
+    if (this.sandboxed) readSignins(this, cx);
     cx.notify();
-  }
-
-  readBroker(cx) {
-    this.broker = null;
-    cx.spawn(async (cx) => {
-      try { this.broker = JSON.parse(await kanbarn(["status", "--json"])); } catch (e) { this.broker = { error: String(e.message ?? e) }; }
-      cx.notify();
-    });
-  }
-
-  // Signs the broker in, in a terminal shown beside the board: Claude's sign-in asks you to paste a code back.
-  signIn(kind, cx) {
-    cx.spawn(async () => {
-      try {
-        const tab = await kanbarnInTab(["login", kind], `Sign in to ${kind} for sandboxes`);
-        closeOverlay(props().overlay);
-        run("tab.select", { id: tab });
-        run("layout.show", { id: "side" });
-        setShared(OPEN, tab);
-      } catch (e) { report("Couldn't start the sign-in")(e); }
-    });
   }
 
   folderPath() {
@@ -938,15 +950,20 @@ export default class Kanbarn extends View {
         const lane = this.lane;
         if (!this.sandboxed && this.agent.installed === false) throw new Error(`${this.agent.name} isn't installed on this computer: pick In a sandbox, or install it first.`);
         if (this.sandboxed) {
+          const r = ready(this, this.agent.key);
+          if (!r.known) throw new Error("Still reading the sign-ins; try again in a moment.");
+          if (!r.assistant) throw new Error(`Sign ${NAMES[this.agent.key]} in under Sign-ins first, or the sandbox's ${NAMES[this.agent.key]} won't work.`);
+          if (!r.github && !this.noGithubOk) {
+            this.noGithubOk = true;
+            this.busy = false;
+            cx.notify();
+            return;
+          }
+        }
+        if (this.sandboxed) {
           this.status = "Starting the sandbox…";
           cx.notify();
-          // The first one builds the sandbox image, which takes a few minutes.
-          const args = ["sandbox", "create", "--dir", folder, "--agent", this.agent?.key === "codex" ? "codex" : "claude", "--json", ...(this.awsProfile ? ["--aws-profile", this.awsProfile] : [])];
-          const box = JSON.parse(await kanbarn(args, 30 * 60_000));
-          const r = await exec("herdr-app", ["do", "space.new", JSON.stringify({ machine: box.machine, folder, argv: box.argv, focus: false, ...(name && { tab: name }) })]);
-          const out = JSON.parse(r.stdout || "{}");
-          if (r.code !== 0 || out.error) throw new Error(`The sandbox is ready but its session didn't start: ${out.error || r.stderr.trim()}`);
-          if (out.tab && lane) moveTo(out.tab, lane);
+          await startSandboxSession({ folder, name, argv: [this.agent.key === "codex" ? "codex" : "claude"], lane, awsProfile: this.awsProfile });
         } else {
           await startSession({ folder, name, argv: this.agent?.run ?? ["claude"], lane });
         }
@@ -1007,37 +1024,54 @@ export default class Kanbarn extends View {
       .when(Boolean(this.error), (el) => el.child(div().pt(12).text_size(12).text_color(t.ansi1).child(this.error)))
       .child(h_flex().pt(20).gap(8).justify_end()
         .child(this.button("new-cancel", "Cancel", false, () => closeOverlay(p.overlay)))
-        .child(this.button("new-create", this.status ?? (this.busy ? "Starting…" : this.confirmed ? "Start anyway" : "Start"), true, (cx) => this.create(cx))));
+        .child(this.button("new-create", this.status ?? (this.busy ? "Starting…" : this.confirmed ? "Start anyway" : this.sandboxed && this.noGithubOk ? "Start without GitHub" : "Start"), true, (cx) => this.create(cx))));
   }
 
   // What a sandbox is, and what it will be able to use: the broker's sign-ins, and an AWS profile if you pick one.
   sandboxNotes() {
     const t = theme();
-    const b = this.broker;
-    const line = (id, text, color = t.dim) => div().id(id).text_size(11.5).text_color(color).child(text);
-    const box = v_flex().pt(8).gap(5)
-      .child(line("sbx-what", "A Docker container that sees only this folder. The assistant can do what it likes in there without reaching the rest of your computer. It ends when its last session in it ends."));
-    if (!b) return box.child(line("sbx-wait", "Checking the broker's sign-ins…"));
-    if (b.error) return box.child(line("sbx-err", `Kanbarn's server isn't set up: ${b.error}`, t.ansi1));
-    const agent = this.agent?.key === "codex" ? "codex" : "claude";
-    const who = { claude: "Claude", codex: "ChatGPT", github: "GitHub" };
-    const row = (kind, ok, okText, missing) => h_flex().gap(8).items_center()
-      .child(div().w(7).h(7).rounded(4).flex_none().bg(ok ? t.done : t.blocked))
-      .child(div().flex_1().text_size(11.5).text_color(ok ? t.dim : t.foreground).child(ok ? okText : missing))
-      .when(!ok, (el) => el.child(this.button(`sbx-sign-${kind}`, "Sign in…", false, (cx) => this.signIn(kind, cx))));
-    const a = b[agent];
-    box.child(div().pt(2).text_size(11.5).text_color(t.muted).child("It signs in through Kanbarn's broker, never your own logins:"))
-      .child(row(agent, a?.signedIn, `${who[agent]}: ${a?.email ?? "signed in"}`, `${who[agent]}: not signed in yet. The sandbox's ${who[agent]} would ask you to log in inside it.`))
-      .child(row("github", b.github?.signedIn, `GitHub: ${b.github?.login ?? "signed in"} (git push and gh work in there)`, "GitHub: not signed in, so git push and gh won't work in there."));
-    const profiles = b.aws?.profiles ?? [];
+    const line = (text, c = t.dim) => div().text_size(11.5).text_color(c).child(text);
+    const box = v_flex().pt(8).gap(8)
+      .child(line("A Docker container that sees only this folder. The assistant can do what it likes in there without reaching the rest of your computer. It ends when its last session ends."))
+      .child(line("It signs in through Kanbarn's broker, never your own logins:", t.muted))
+      .child(signinsPanel(this, [this.agent.key, "github"]));
+    const r = ready(this, this.agent.key);
+    if (r.known && (!r.assistant || !r.github)) {
+      const missing = !r.assistant
+        ? `${NAMES[this.agent.key]} isn't signed in for sandboxes, so the sandbox's ${NAMES[this.agent.key]} won't work.`
+        : "GitHub isn't signed in for sandboxes, so git push and gh won't work in there.";
+      box.child(h_flex().gap(10).items_center()
+        .child(div().flex_1().text_size(11.5).text_color(t.blocked).child(`${missing} Sign in under Sign-ins first (top right of the board).`))
+        .child(this.button("go-signins", "Go to Sign-ins", true, () => { closeOverlay(props().overlay); openSignins(); })));
+    }
+    if (this.noGithubOk) box.child(line("Start again to go ahead without GitHub; a sign-in made later reaches the sandbox within a minute.", t.blocked));
+    const profiles = this.si?.data?.aws?.profiles ?? [];
     if (profiles.length) {
       const pick = (id, text, value) => h_flex().id(id).h(24).px(8).items_center().rounded(6).border(1)
         .border_color(this.awsProfile === value ? t.accent : t.input).bg(this.awsProfile === value ? t.selected : t.raised)
         .text_size(11.5).text_color(t.foreground).cursor_pointer().on_click((_e, cx) => { this.awsProfile = value; cx.notify(); }).child(text);
-      box.child(div().pt(2).text_size(11.5).text_color(t.muted).child("AWS: short-lived keys for one of your profiles, or none:"))
+      box.child(line("AWS: short-lived keys for one of your profiles, or none:", t.muted))
         .child(h_flex().flex_wrap().gap(6).child(pick("aws-none", "None", null)).children(profiles.map((p) => pick(`aws-${p}`, p, p))));
     }
     return box;
+  }
+
+  // The Sign-ins dialog: the broker's sign-ins, which every sandbox uses, to check, sign in, renew or sign out.
+  signinsDialog() {
+    const t = theme();
+    const p = props() ?? {};
+    const aws = this.si.data?.aws;
+    return v_flex().id("signins").track_focus(this.handle)
+      .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
+      .w_full().p(18).gap(14).bg(t.popover).text_color(t.foreground)
+      .child(h_flex().items_center().child(div().flex_1().text_size(15).font_semibold().child("Sign-ins for sandboxes"))
+        .child(div().text_size(11).text_color(t.dim).child("Esc")))
+      .child(div().text_size(12).text_color(t.muted).child("Sandboxes never see your own logins. They use these, which Kanbarn's broker keeps apart from yours (in ~/.kanbarn), and running sandboxes pick up a change within a minute."))
+      .child(signinsPanel(this, ["claude", "codex", "github"], (...a) => this.button(...a)))
+      .when(Boolean(aws), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(aws.installed
+        ? `AWS: ${aws.profiles.length} profile${aws.profiles.length === 1 ? "" : "s"} on this computer; New session lets a sandbox use one, with short-lived keys.`
+        : "AWS: the aws CLI isn't installed on this computer, so sandboxes get no AWS keys.")))
+      .child(h_flex().justify_end().child(this.button("signins-close", "Done", true, () => closeOverlay(p.overlay))));
   }
 
   repoList() {
