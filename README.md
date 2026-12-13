@@ -65,7 +65,8 @@ layout stays as it was, and Ctrl+Shift+L switches back.
 - **On each card:** its branch, its folder (click to show it in Finder or your file manager), and buttons for its
   **PR** (number and state: green open, grey draft, purple merged, red closed), **Review** (the PR in Kanbarn's
   reviewer), its branch on **GitHub**, and **VS Code**.
-- **Usage** (top right): your Claude plan's 5-hour and 7-day windows, and ChatGPT's when Codex is signed in. The tick
+- **Usage** (top right): your Claude plan's 5-hour and 7-day windows, and ChatGPT's when Codex is signed in, read
+  every 5 minutes (the endpoints refuse frequent reads). The tick
   is even pace for the time gone; *+N* means you're N points ahead of it. Amber when ahead or past 70%, red when far
   ahead or past 90%. Hover for when you'd run out at this rate.
 - **Reviews** (top right): PRs waiting for your review and your own open ones, in the reviewer.
@@ -78,8 +79,6 @@ layout stays as it was, and Ctrl+Shift+L switches back.
 
 In **Settings → Look**, while the board is shown:
 
-- **Board columns:** *Lanes* (your own; the default) or *Spaces* (one column per Herdr space, that is per folder,
-  each with a menu to rename, reorder, park or close it).
 - **Cards:** *Full*, or *Compact* (just the name and status).
 - **Session panel width:** *Drag* (keeps the width you drag it to), *Narrow* or *Wide*.
 - **PR links from terminals:** where a GitHub PR link opens when you Cmd-click (Ctrl-click) it in a terminal:
@@ -91,14 +90,18 @@ Light, dark and colours come from Herdr's own **Theme** settings.
 
 As you, on your machine: `gh` (to look up PRs, list your repos and clone), `git` (to read a folder's GitHub remote
 and check a folder before cloning), `hc read` (to show what a waiting agent asks), `herdr-app do` (to start sessions), `code` (Open in VS Code),
-your system's open command for links, and `node server/bin/kanbarn.js` from this checkout (the server, usage, sandboxes). It reads no files outside Herdr's folder except
-`~/.overwatch/settings.json`, once, to copy lanes from Overwatch if it's installed.
+your system's open command for links, and `node server/bin/kanbarn.js` from this checkout (the server, usage, sandboxes).
+It reads no files outside Herdr's folder except `~/.kanbarn/web-token`, to open the reviewer signed in.
 
 ## The PR reviewer
 
-A full review page in your browser, carried over from Overwatch: the diff with syntax highlighting, comment threads,
+A full review page in your browser: the diff with syntax highlighting, comment threads,
 suggestions, a pending review you submit as Comment, Approve or Request changes, checks and their logs, labels,
 reviewers, merge, and **Ask** on any line, which streams Claude's answer about that code.
+
+![The reviewer's Files changed tab: a pull request's diff, with the file list and Viewed boxes](docs/review-diff.jpg)
+
+![The reviewer's Conversation tab: the description, reviewers, assignees and labels](docs/review-conversation.jpg)
 
 - **Open it** with a card's **Review**, the **Reviews** button, or by Cmd-clicking a PR link in a terminal (with the
   *PR links from terminals* option set to *Kanbarn reviewer*).
@@ -141,18 +144,18 @@ which takes a few minutes; later ones start in seconds. Its card shows a **⬢ s
 the container, its machine in Herdr and its key. Removing it by hand: `node bin/kanbarn.js sandbox ls` and
 `sandbox rm <id>` in `server/`.
 
-**What it refuses.** Your home folder, a folder above it, `~/.kanbarn`, and `~/.overwatch`: mounting those would hand
-the sandbox your files or the broker's sign-ins.
+**What it refuses.** Your home folder, a folder above it, a hidden folder in it (`~/.ssh`, `~/.config` and the like),
+and `~/.kanbarn`: mounting those would hand the sandbox your files, settings or the broker's sign-ins.
 
-## Coming from Overwatch
+**Skills and tools (optional).** Put a Claude plugin in `~/.kanbarn/claude-shared/plugin` (a link to a folder elsewhere
+works too) and every sandbox gets it read-only, with Claude started as `claude --plugin-dir` on it. For Codex, its
+`codex/` copy and `codex.config.toml` are linked into the sandbox's Codex home.
 
-Kanbarn began as Overwatch, a browser dashboard built on tmux. [PARITY.md](PARITY.md)
-tracks what Overwatch does that this doesn't yet.
+## Bringing sessions in
 
-The board copies your Overwatch lanes the first time it runs. To bring sessions over, stop them in Overwatch, then
-write a list like `[{"name", "folder", "argv", "lane"}]` to `mods/kanbarn/.import.json` in Herdr's folder. The
-board starts each one and empties the file. An `argv` of `["claude", "--resume", "<session id>"]` carries the
-conversation over.
+To start a batch of sessions at once, write a list like `[{"name", "folder", "argv", "lane"}]` to
+`mods/kanbarn/.import.json` in Herdr's folder. The board starts each one and empties the file. An `argv` of
+`["claude", "--resume", "<session id>"]` carries a conversation over.
 
 ## License
 

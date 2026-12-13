@@ -20,12 +20,13 @@ kanbarn sandbox ls [--json]
 kanbarn sandbox rm <id>`;
 
 async function usage() {
-  const [claudeUsage, chatgpt] = await Promise.all([
-    import('../lib/usage.js').then((m) => m.getUsage()),
-    import('../lib/codex-usage.js').then((m) => m.getUsage()),
+  const [{ cachedUsage }, claudeUsage, codexUsage] = await Promise.all([
+    import('../lib/usage-cache.js'), import('../lib/usage.js'), import('../lib/codex-usage.js'),
   ]);
-  const line = (u) => (u.state !== 'ok' ? u.state : Object.entries(u.windows).map(([k, w]) => `${k} ${Math.round(w.utilization)}%`).join('  '));
-  out({ claude: claudeUsage, chatgpt }, (v) => `Claude: ${line(v.claude)}\nChatGPT: ${line(v.chatgpt)}`);
+  const u = await cachedUsage({ claude: claudeUsage.getUsage, chatgpt: codexUsage.getUsage });
+  const line = (x) => (x.windows ? Object.entries(x.windows).map(([k, w]) => `${k} ${Math.round(w.utilization)}%`).join('  ') : x.state)
+    + (x.windows && x.state !== 'ok' ? ` (${x.state}, last known)` : '');
+  out(u, (v) => `Claude: ${line(v.claude)}\nChatGPT: ${line(v.chatgpt)}`);
 }
 
 const [cmd, ...rest] = process.argv.slice(2);

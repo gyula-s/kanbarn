@@ -1,7 +1,6 @@
 // Kanbarn: a kanban board of agent sessions, as a Herdr layout. One mod draws every part; props().part says which: "top" (the title bar),
-// "board" (columns of session cards), "panel" (the open session's header), "menu" (a card's menu), "space" (a
-// column's menu) and "new" (the New session dialog). A session is a Herdr tab. The layout's `columns` option picks
-// what a column is: a Herdr space (a folder, or a machine's), or one of the board's own lanes in shared state.
+// "board" (the lanes of session cards), "panel" (the open session's header), "menu" (a card's menu), "lane" (a lane's
+// menu) and "new" (the New session dialog). A session is a Herdr tab; its lane is kept in shared state.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import {
@@ -17,7 +16,6 @@ const NEW_LANE = "kanbarn.newLane"; // the lane new sessions start in
 const CARDS = "kanbarn.cards"; // tab id -> lane id
 const OPEN = "kanbarn.open"; // the tab shown in the side panel
 const LAST_FOLDER = "kanbarn.lastFolder";
-const PARKED = "kanbarn.parked"; // space ids folded into the Parked column
 const ORDER = "kanbarn.order"; // tab ids, top to bottom; a lane shows its cards in this order
 const EDIT_LANE = "kanbarn.editLane";
 const FULL = "kanbarn.full"; // {px}: the open session fills the window; px is the panel width to go back to
@@ -63,8 +61,6 @@ const sideOpen = () => { const n = findNode(layout(), "side"); return Boolean(n 
 const spinner = (size, color) => svg(`mods/${MOD}/spinner.svg`).size(size).flex_none().text_color(color).spin(900);
 const expand = (p) => p.replace(/^~(?=\/|\\|$)/, home());
 const option = (key, fallback) => layoutOptions()?.[key] ?? fallback;
-const bySpace = () => option("columns", "lanes") === "spaces";
-const parked = () => new Set(Array.isArray(shared(PARKED)) ? shared(PARKED) : []);
 const compact = () => option("cards", "full") === "compact";
 
 function tildify(p) {
@@ -224,8 +220,8 @@ function renameSession(s) {
 
 // Starts an assistant in a folder: a new tab in the space that already has that folder, otherwise a new space.
 // `made` maps folders to spaces made earlier in the same batch, which spaces() may not list yet.
-async function startSession({ folder, name, argv, lane, space: chosen }, made = new Map()) {
-  const space = chosen ?? made.get(folder) ?? spaces().find((s) => !s.machine && s.folder.replace(/\/+$/, "") === folder)?.id;
+async function startSession({ folder, name, argv, lane }, made = new Map()) {
+  const space = made.get(folder) ?? spaces().find((s) => !s.machine && s.folder.replace(/\/+$/, "") === folder)?.id;
   const args = space
     ? ["do", "tab.new", JSON.stringify({ space, folder, argv, focus: false, ...(name && { name }) })]
     : ["do", "space.new", JSON.stringify({ folder, argv, focus: false, ...(name && { tab: name }) })];
@@ -256,17 +252,8 @@ async function importSessions() {
     : { title: `Imported ${list.length} sessions`, level: "success" });
 }
 
-// `space` starts it there (a column's New session); otherwise the folder picks the space.
-function newSession(space = null) {
-  openOverlay({ mod: MOD, kind: "dialog", width: 520, props: { part: "new", space: space?.id ?? null, folder: space?.folder ?? null } });
-}
-
-function setParked(spaceId, on) {
-  const p = parked();
-  if (on) p.add(spaceId); else p.delete(spaceId);
-  // Spaces closed since are dropped, so the list stays bounded by the spaces that exist.
-  const live = new Set(spaces().map((s) => s.id));
-  setShared(PARKED, [...p].filter((id) => live.has(id)));
+function newSession() {
+  openOverlay({ mod: MOD, kind: "dialog", width: 520, props: { part: "new" } });
 }
 
 export default class Kanbarn extends View {
@@ -274,13 +261,13 @@ export default class Kanbarn extends View {
     this.part = _props?.part ?? props()?.part;
     this.now = Date.now();
     if (this.part === "board") this.initBoard(cx);
-    else if (this.part === "menu" || this.part === "space" || this.part === "lane") this.armed = false;
+    else if (this.part === "menu" || this.part === "lane") this.armed = false;
     else if (this.part === "new") this.initNew(cx);
     else if (this.part === "top") this.initTop(cx);
     else cx.timer.every(30_000, (cx) => { this.now = Date.now(); cx.notify(); });
   }
 
-  // Plan usage, read every minute by `kanbarn usage` (the endpoints only allow so many reads).
+  // Plan usage, asked for every minute; `kanbarn usage` answers from its own cache, so the endpoints are read less often.
   initTop(cx) {
     this.usage = null;
     const read = (cx) => cx.spawn(async (cx) => {
@@ -297,7 +284,6 @@ export default class Kanbarn extends View {
     if (this.part === "board") return this.board();
     if (this.part === "panel") return this.panel();
     if (this.part === "menu") return this.menu();
-    if (this.part === "space") return this.spaceMenu();
     if (this.part === "lane") return this.laneMenu();
     if (this.part === "new") return this.newDialog();
     return div().child(`kanbarn: unknown part ${this.part}`);
@@ -314,32 +300,12 @@ export default class Kanbarn extends View {
     this.drag = null; // {id, x, y, moved, lane, before}
     this.edit = null; // {id, input}
     if (checking()) return;
-    // Boards from before the rename kept their state under "overwatch."; carried over once.
-    if (!shared(LANES) && shared("overwatch.lanes")) {
-      for (const key of [LANES, NEW_LANE, CARDS, ORDER, PARKED, LAST_FOLDER]) {
-        const old = shared(key.replace(/^kanbarn\./, "overwatch."));
-        if (old != null) setShared(key, old);
-      }
-    }
-    if (!shared(LANES)) cx.spawn(async () => this.seedLanes());
+    if (!shared(LANES)) { setShared(LANES, DEFAULT_LANES); setShared(NEW_LANE, DEFAULT_LANES[0].id); }
     // The layout remembers a shown side panel across reloads; nothing is open yet, so match it.
     if (sideOpen() && !shared(OPEN)) run("layout.hide", { id: "side" });
     cx.timer.every(TICK_MS, (cx) => this.tick(cx));
     cx.timer.every(30_000, (cx) => { this.now = Date.now(); cx.notify(); });
     this.tick(cx);
-  }
-
-  // Starts from Overwatch's own lanes when it's on this machine, so the two boards line up.
-  async seedLanes() {
-    let lanes = DEFAULT_LANES;
-    let first = null;
-    try {
-      const s = JSON.parse((await readTextFile(`${home()}/.overwatch/settings.json`)) ?? "{}");
-      if (Array.isArray(s.lanes) && s.lanes.length) { lanes = s.lanes.map((l) => ({ id: l.id, name: l.name })); first = s.newSessionLane; }
-    } catch { /* the defaults */ }
-    if (shared(LANES)) return;
-    setShared(LANES, lanes);
-    setShared(NEW_LANE, first ?? lanes[0].id);
   }
 
   tick(cx) {
@@ -436,7 +402,7 @@ export default class Kanbarn extends View {
   }
 
   board() {
-    return bySpace() ? this.spaceBoard() : this.laneBoard();
+    return this.laneBoard();
   }
 
   // The board's frame: scrolls sideways, closes the open session on Esc or a click outside a card.
@@ -452,7 +418,7 @@ export default class Kanbarn extends View {
       })
       .on_mouse_up("left", (_e, cx) => { if (this.drag) { this.drag = null; cx.notify(); } })
       .on_key_down((e, cx) => { if (e.key === "escape" && open) { closeSession(); cx.stop_propagation(); } })
-      // Clicking the board, not a card, closes the open session, as Overwatch's click outside the terminal does.
+      // Clicking the board, not a card, closes the open session, like clicking outside a dialog.
       .on_mouse_down("left", () => { this.handle.focus(); if (open) closeSession(); })
       .children(columns)
       .when(!list.length, (el) => el.child(v_flex().flex_1().items_center().justify_center().gap(10)
@@ -499,48 +465,6 @@ export default class Kanbarn extends View {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); action(); })
       .child("⋯");
-  }
-
-  // One column per Herdr space, in Herdr's order; parked spaces fold into one column at the end.
-  spaceBoard() {
-    const t = theme();
-    const list = sessions();
-    const all = spaces();
-    const p = parked();
-    const shown = all.filter((sp) => !p.has(sp.id));
-    const folded = all.filter((sp) => p.has(sp.id));
-    const of = (sp) => list.filter((s) => s.space.id === sp.id);
-    setAgentOrder(shown.flatMap(of).filter((s) => s.agent).map((s) => s.agent.address));
-    const open = sideOpen() ? shared(OPEN) : null;
-    const header = (sp, n) => v_flex().flex_none().gap(2).px(2)
-      .child(h_flex().h(22).gap(8).items_center()
-        .child(div().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).child(sp.name))
-        .child(this.count(n))
-        .child(div().flex_1())
-        .child(this.more(`space-more-${sp.id}`, () => this.openSpaceMenu(sp))))
-      .child(h_flex().gap(6).items_center().min_w(0)
-        .when(Boolean(sp.machine), (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.raised).text_size(10.5).text_color(t.accent).child(isSandbox(sp.machine) ? "⬢ sandbox" : `⬢ ${sp.machine}`)))
-        .child(div().min_w(0).truncate().font_family("JetBrains Mono").text_size(11).text_color(t.dim).child(tildify(sp.folder) || "~")));
-    const parkedColumn = v_flex().id("col-parked").w(220).flex_none().h_full().gap(6).px(10).pt(12).border_r(1).border_color(t.border)
-      .child(h_flex().h(22).gap(8).items_center().px(2)
-        .child(div().text_size(13).font_semibold().text_color(t.muted).child("Parked")).child(this.count(folded.length)))
-      .children(folded.map((sp) => h_flex().id(`parked-${sp.id}`).gap(8).px(8).py(6).rounded(6).items_center().bg(t.surface)
-        .border(1).border_color(t.border).cursor_pointer().hover((st) => st.bg(t.hover))
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openSpaceMenu(sp); })
-        .on_click((_e, cx) => { cx.stop_propagation(); setParked(sp.id, false); })
-        .child(div().w(7).h(7).flex_none().rounded(4).bg({ working: t.working, blocked: t.blocked, done: t.done }[sp.status] ?? t.dim))
-        .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(sp.name))
-        .child(div().text_size(11).text_color(t.dim).child(String(of(sp).length)))))
-      .child(div().pt(4).px(2).text_size(11).text_color(t.dim).child("Click one to bring it back."));
-    return this.frame([
-      ...shown.map((sp) => this.column(sp.id, header(sp, of(sp).length), of(sp), open, "No sessions in this space.")),
-      ...(folded.length ? [parkedColumn] : []),
-    ], list, open);
-  }
-
-  openSpaceMenu(sp) {
-    openOverlay({ mod: MOD, kind: "popup", width: 230, height: 7 * 30 + 24, props: { part: "space", space: sp.id } });
   }
 
   laneBoard() {
@@ -708,9 +632,9 @@ export default class Kanbarn extends View {
       .children(activity ? [activity] : [])
       .children(location && !compact() ? [location] : [])
       // By space, the column already says where; a session only names its folder when it has wandered off.
-      .when(!compact() && (!bySpace() || tildify(s.cwd) !== tildify(s.space.folder)), (el) => el.child(h_flex().gap(6).items_center().min_w(0)
+      .when(!compact(), (el) => el.child(h_flex().gap(6).items_center().min_w(0)
         .child(this.glyph(s))
-        .when(Boolean(s.space.machine) && !bySpace(), (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.raised).text_size(10.5).text_color(t.accent).child(isSandbox(s.space.machine) ? "⬢ sandbox" : `⬢ ${s.space.machine}`)))
+        .when(Boolean(s.space.machine), (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.raised).text_size(10.5).text_color(t.accent).child(isSandbox(s.space.machine) ? "⬢ sandbox" : `⬢ ${s.space.machine}`)))
         .child(div().id(`path-${s.id}`).min_w(0).truncate().font_family("JetBrains Mono").text_size(11).text_color(t.dim)
           .when(!s.space.machine, (el) => el.cursor_pointer().hover((st) => st.text_color(t.foreground)).tooltip(window()?.platform === "macos" ? "Show in Finder" : "Open the folder")
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -720,7 +644,7 @@ export default class Kanbarn extends View {
   }
 
   openMenu(s) {
-    const items = 5 + (bySpace() ? 0 : lanes().length);
+    const items = 5 + lanes().length;
     openOverlay({ mod: MOD, kind: "popup", width: 230, height: items * 30 + 24, props: { part: "menu", tab: s.id } });
   }
 
@@ -736,15 +660,14 @@ export default class Kanbarn extends View {
       .text_color(danger ? t.ansi1 : t.foreground).cursor_pointer().hover((st) => st.bg(t.hover))
       .on_click((_e, cx) => action(cx)).child(label);
     const sep = () => div().h(1).my(4).mx(6).bg(t.border);
-    const current = bySpace() ? null : laneOf(s);
+    const current = laneOf(s);
     return v_flex().id("menu").w_full().p(6).bg(t.popover).text_color(t.foreground)
       .child(item("m-open", "Open", () => { done(); openSession(s); }))
       .child(item("m-rename", "Rename…", () => { done(); renameSession(s); }))
       .when(Boolean(s.cwd), (el) => el.child(item("m-code", "Open in VS Code", () => { done(); exec("code", ["-n", s.cwd]); })))
       .child(sep())
-      .when(!bySpace(), (el) => el
-        .children(lanes().filter((l) => l.id !== current).map((l) => item(`m-lane-${l.id}`, `Move to ${l.name}`, () => { done(); place(s.id, l.id); })))
-        .child(sep()))
+      .children(lanes().filter((l) => l.id !== current).map((l) => item(`m-lane-${l.id}`, `Move to ${l.name}`, () => { done(); place(s.id, l.id); })))
+      .child(sep())
       .child(item("m-close", this.armed ? "Click again to end it" : "End session…", (cx) => {
         if (!this.armed) { this.armed = true; cx.notify(); return; }
         done();
@@ -785,39 +708,6 @@ export default class Kanbarn extends View {
         }, true)));
   }
 
-  // ---- a column's menu (by space) ------------------------------------------------------------------------------
-
-  spaceMenu() {
-    const t = theme();
-    const p = props() ?? {};
-    const all = spaces();
-    const sp = all.find((x) => x.id === p.space);
-    const done = () => closeOverlay(p.overlay);
-    if (!sp) return div().p(10).text_size(12).text_color(t.dim).child("This space has closed.");
-    const item = (id, label, action, danger) => div().id(id).w_full().px(10).py(6).rounded(6).text_size(12.5)
-      .text_color(danger ? t.ansi1 : t.foreground).cursor_pointer().hover((st) => st.bg(t.hover))
-      .on_click((_e, cx) => action(cx)).child(label);
-    const sep = () => div().h(1).my(4).mx(6).bg(t.border);
-    const isParked = parked().has(sp.id);
-    const at = all.indexOf(sp) + 1; // space.move counts from 1
-    return v_flex().id("space-menu").w_full().p(6).bg(t.popover).text_color(t.foreground)
-      .child(item("s-new", "New session here…", () => { done(); newSession(sp); }))
-      .child(item("s-rename", "Rename…", () => {
-        done();
-        openOverlay({ mod: "prompt", kind: "dialog", width: 420, props: { title: "Rename space", value: sp.named ? sp.name : "", hint: "Empty names it after its folder again.", command: { name: "space.rename", args: { id: sp.id } } } });
-      }))
-      .when(at > 1, (el) => el.child(item("s-left", "Move left", () => { done(); run("space.move", { id: sp.id, index: at - 1 }); })))
-      .when(at < all.length, (el) => el.child(item("s-right", "Move right", () => { done(); run("space.move", { id: sp.id, index: at + 1 }); })))
-      .child(item("s-park", isParked ? "Unpark" : "Park", () => { done(); setParked(sp.id, !isParked); }))
-      .child(sep())
-      .child(item("s-close", this.armed ? "Click again to end its sessions" : "Close space…", (cx) => {
-        if (!this.armed) { this.armed = true; cx.notify(); return; }
-        done();
-        if (sp.tabs.some((tb) => tb.id === shared(OPEN))) closeSession();
-        run("space.close", { id: sp.id, confirmed: true });
-      }, true));
-  }
-
   // ---- bars ---------------------------------------------------------------------------------------------------
 
   top() {
@@ -850,6 +740,9 @@ export default class Kanbarn extends View {
     const meters = (x, who) => [["5h", x.windows.five_hour], ["7d", x.windows.seven_day]].filter(([, w]) => w).map(([l, w]) => this.meter(`${who}-${l}`, l, w));
     const groups = [ok(u.claude) && ["Claude", meters(u.claude, "claude")], ok(u.chatgpt) && ["ChatGPT", meters(u.chatgpt, "chatgpt")]].filter((g) => g && g[1].length);
     const t = theme();
+    // Nothing to draw yet: say why rather than leave a gap (no sign-in shows nothing, as it's nothing to fix here).
+    const why = { rate_limited: "Usage: Claude asked to slow down; trying again in 10m", fetch_error: "Usage: couldn't reach Claude" }[u.claude?.state];
+    if (!groups.length && why) return [div().id("usage-why").pr(8).text_size(12).text_color(t.dim).child(why)];
     return groups.map(([name, ms]) => h_flex().id(`usage-${name}`).gap(16).items_center().pr(8)
       .when(groups.length > 1, (el) => el.child(div().text_size(12).text_color(t.muted).child(name)))
       .children(ms));
@@ -909,9 +802,7 @@ export default class Kanbarn extends View {
   initNew(cx) {
     this.name = InputState.new({ value: "" });
     const p = props() ?? {};
-    this.space = p.space ?? null;
-    this.spaceFolder = p.folder ? tildify(p.folder) : null;
-    this.folder = InputState.new({ value: this.spaceFolder ?? (tildify(String(shared(LAST_FOLDER) ?? "")) || "~") });
+    this.folder = InputState.new({ value: tildify(String(shared(LAST_FOLDER) ?? "")) || "~" });
     this.repo = InputState.new({ value: "", placeholder: "Start typing a repo name, or paste a GitHub link" });
     this.repoOpen = false;
     this.repoError = null;
@@ -1044,7 +935,7 @@ export default class Kanbarn extends View {
             await cloneInto(repo, folder);
           }
         }
-        const lane = bySpace() ? null : this.lane;
+        const lane = this.lane;
         if (!this.sandboxed && this.agent.installed === false) throw new Error(`${this.agent.name} isn't installed on this computer: pick In a sandbox, or install it first.`);
         if (this.sandboxed) {
           this.status = "Starting the sandbox…";
@@ -1057,9 +948,7 @@ export default class Kanbarn extends View {
           if (r.code !== 0 || out.error) throw new Error(`The sandbox is ready but its session didn't start: ${out.error || r.stderr.trim()}`);
           if (out.tab && lane) moveTo(out.tab, lane);
         } else {
-          // A column's own space, unless the folder was changed to somewhere else.
-          const space = this.space && tildify(folder) === this.spaceFolder?.replace(/\/+$/, "") ? this.space : undefined;
-          await startSession({ folder, name, argv: this.agent?.run ?? ["claude"], lane, space });
+          await startSession({ folder, name, argv: this.agent?.run ?? ["claude"], lane });
         }
         setShared(LAST_FOLDER, folder);
         closeOverlay(props().overlay);
@@ -1099,9 +988,6 @@ export default class Kanbarn extends View {
           if (dir) { this.folder.set_value(tildify(dir)); cx.notify(); }
         }))))
       .when(Boolean(this.check) || (Boolean(parseRepo(this.repo.value())) && !this.check), (el) => el.child(this.checkNotes()))
-      .when(!parseRepo(this.repo.value()), (el) => el.child(div().pt(6).text_size(11.5).text_color(t.dim).child(this.space
-        ? `Starts in ${spaces().find((x) => x.id === this.space)?.name ?? "this space"}; a different folder picks its own space.`
-        : "A folder that already has a space gets a new tab there; otherwise a new space.")))
       .child(label("Assistant"))
       .child(h_flex().gap(8).children(this.agentsList.map((a) => choice(`agent-${a.key}`, a.name, this.agent.key === a.key, () => { this.agent = a; this.error = null; }))))
       .when(this.agent.installed === false && !this.sandboxed, (el) => el.child(h_flex().pt(8).gap(10).items_center()
@@ -1116,8 +1002,8 @@ export default class Kanbarn extends View {
           .border_color(this.sandboxed ? t.accent : t.input).bg(this.sandboxed ? t.selected : t.raised).text_size(12.5).text_color(t.foreground)
           .cursor_pointer().on_click((_e, cx) => { if (!this.sandboxed) this.toggleSandbox(cx); }).child("In a sandbox")))
       .when(this.sandboxed, (el) => el.child(this.sandboxNotes()))
-      .when(!bySpace(), (el) => el.child(label("Lane"))
-        .child(h_flex().flex_wrap().gap(8).children(lanes().map((l) => choice(`lane-${l.id}`, l.name, this.lane === l.id, () => { this.lane = l.id; })))))
+      .child(label("Lane"))
+      .child(h_flex().flex_wrap().gap(8).children(lanes().map((l) => choice(`lane-${l.id}`, l.name, this.lane === l.id, () => { this.lane = l.id; }))))
       .when(Boolean(this.error), (el) => el.child(div().pt(12).text_size(12).text_color(t.ansi1).child(this.error)))
       .child(h_flex().pt(20).gap(8).justify_end()
         .child(this.button("new-cancel", "Cancel", false, () => closeOverlay(p.overlay)))
@@ -1130,7 +1016,7 @@ export default class Kanbarn extends View {
     const b = this.broker;
     const line = (id, text, color = t.dim) => div().id(id).text_size(11.5).text_color(color).child(text);
     const box = v_flex().pt(8).gap(5)
-      .child(line("sbx-what", "A Docker container that sees only this folder. The assistant can do what it likes in there without reaching the rest of your computer. It ends when its last session in this space ends."));
+      .child(line("sbx-what", "A Docker container that sees only this folder. The assistant can do what it likes in there without reaching the rest of your computer. It ends when its last session in it ends."));
     if (!b) return box.child(line("sbx-wait", "Checking the broker's sign-ins…"));
     if (b.error) return box.child(line("sbx-err", `Kanbarn's server isn't set up: ${b.error}`, t.ansi1));
     const agent = this.agent?.key === "codex" ? "codex" : "claude";

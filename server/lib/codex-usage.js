@@ -38,6 +38,7 @@ async function fetchWith(tokens) {
   }
   // A stale access token is renewed by the CLI on its next run, so this is usually transient.
   if (res.status === 401 || res.status === 403) return { state: 'auth_error' };
+  if (res.status === 429) return { state: 'rate_limited' };
   if (!res.ok) return { state: 'fetch_error' };
   const limits = (await res.json()).rate_limit || {};
   const windows = {};

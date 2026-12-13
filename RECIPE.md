@@ -74,10 +74,8 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 - **Reviewer**: Review, Reviews and a Cmd-clicked PR link (`link.js`, when the *PR links from terminals* option is
   *Kanbarn reviewer*) start the server if needed (`hc run --bg --keep --name kanbarn-server`) and open
   `http://127.0.0.1:7710/...?token=<~/.kanbarn/web-token>`; the server swaps the token for a cookie.
-- **Options** (Settings → Look): Board columns *Lanes*/*Spaces*, Cards *Full*/*Compact*, Session panel width
-  *Drag*/*Narrow* (700px)/*Wide* (1250px), PR links from terminals *GitHub*/*Kanbarn reviewer*. By space, each column is a Herdr space with its folder and machine under
-  its name, and a menu: New session here…, Rename…, Move left/right (`space.move`), Park/Unpark (parked spaces fold
-  into a 220px "Parked" column; click one to bring it back), Close space….
+- **Options** (Settings → Look): Cards *Full*/*Compact*, Session panel width *Drag*/*Narrow* (700px)/*Wide*
+  (1250px), PR links from terminals *GitHub*/*Kanbarn reviewer*.
 
 ## Built from
 
@@ -93,15 +91,15 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 - **Server** `server/` (Node, Express): the reviewer pages and API behind a cookie, `/broker/*` behind per-sandbox
   keys, and the `kanbarn` command (`serve`, `url`, `usage`, `status`, `login`, `sandbox create|ls|rm`).
 - **State** in `shared()`: `kanbarn.lanes` `[{id, name}]`, `kanbarn.newLane`, `kanbarn.cards` (tab → lane),
-  `kanbarn.order` (tab ids top to bottom), `kanbarn.open`, `kanbarn.editLane`, `kanbarn.parked`,
+  `kanbarn.order` (tab ids top to bottom), `kanbarn.open`, `kanbarn.editLane`,
   `kanbarn.lastFolder`, `kanbarn.full` (`{px}` while full screen), `kanbarn.repos` (`{at, login, list}`, 10 minutes).
 - **herdr**: `spaces`, `agents`, `panes`, `layout`, `layoutOptions`, `theme`, `shared`/`setShared`, `run`
-  (`space.select`, `tab.select`, `layout.show`/`hide`, `pane.focus`, `tab.close`, `space.move`, `space.close`),
+  (`space.select`, `tab.select`, `layout.show`/`hide`, `pane.focus`, `tab.close`, `space.close`),
   `openOverlay`/`closeOverlay`, `exec`, `knownAgents`, `pickFolder`, `setAgentOrder`, `notify`,
   `readTextFile`/`writeTextFile`, `window`, `home`, `appHome`, `checking`.
 - **Programs**: `gh pr list --head <branch> --state all` per card (at most once a minute; 200 kept), `gh api
   user/repos` (paginated), `gh repo view`, `gh repo clone`, `git rev-parse`/`remote get-url`, `ls -A` (`dir /b` on
-  Windows), `hc read <terminal>` for blocked agents, `node server/bin/kanbarn.js usage --json` every minute,
+  Windows), `hc read <terminal>` for blocked agents, `node server/bin/kanbarn.js usage --json` every minute (it reads the endpoints at most every 5 minutes, 10 after a 429, keeping the answer in `~/.kanbarn/usage.json`),
   `hc machine ls` and `kanbarn sandbox ls` every minute, `herdr-app do space.new|tab.new`, `git remote get-url origin` per folder (every 5 minutes; 200 kept), `code -n`, `open`/`xdg-open`/`cmd /c start`
   for links and `open`/`xdg-open`/`explorer` for folders.
 
@@ -114,9 +112,8 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   5-second tick instead, claimed with `writeTextFile(file, "[]\n", text)` before anything starts.
 - `tab.new`/`space.new` return before `spaces()` lists the new space: remember spaces made earlier in a batch.
 - Herdr doesn't see edits made through a symlinked mod folder; copy the files in.
-- `space.move` counts from 1; use the space's position in `spaces()`.
 - Layout options can't change the theme; leave light, dark and accent to Herdr's own Theme settings.
-- Tabs can't move between spaces, so *Spaces* mode has no "Move to".
+- Sessions in the same folder share a Herdr space (a new tab there); lanes are the board's own, in shared state.
 - The repo checks run on this machine only, not on a sandbox machine.
 - Mods have no `setTimeout` or `fetch`: wait on the server with `hc wait --output`, and talk to it through the
   `kanbarn` command. A wait only sees output printed after it starts, so read the screen first.

@@ -18,22 +18,6 @@
   "title": "Kanbarn",
   "preview": "layouts/kanbarn.svg",
   "options": {
-    "columns": {
-      "kind": "choice",
-      "label": "Board columns",
-      "description": "Lanes: your own columns (a kanban board); drag cards between them. Spaces: one column per Herdr space (a folder).",
-      "default": "lanes",
-      "choices": [
-        {
-          "value": "lanes",
-          "label": "Lanes"
-        },
-        {
-          "value": "spaces",
-          "label": "Spaces"
-        }
-      ]
-    },
     "cards": {
       "kind": "choice",
       "label": "Cards",

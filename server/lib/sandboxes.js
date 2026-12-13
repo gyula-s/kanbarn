@@ -17,8 +17,9 @@ const HOME_VOLUME = 'kanbarn-home';
 // herdr-core's state holds its identity, so each sandbox gets its own (an unnamed volume, gone with it):
 // shared, every sandbox after the first would answer as a copy of the first and hc would refuse it.
 const HC_STATE = '/home/node/.local/state/herdr-core';
-// Overwatch's Settings → Skills & tools, read-only, where Overwatch's own sandboxes find it.
-const SHARED_DIR = path.join(os.homedir(), '.overwatch', 'claude-shared');
+// Optional skills and tools for every sandbox, mounted read-only: a Claude plugin in plugin/, and for Codex the same
+// rewritten in codex/ with codex.config.toml. A link to a folder elsewhere works too.
+const SHARED_DIR = path.join(DATA_DIR, 'claude-shared');
 const SHARED_IN_CONTAINER = '/opt/kanbarn-shared';
 const ID = /^[0-9a-f]{8}$/;
 const AGENTS = ['claude', 'codex'];
@@ -66,7 +67,9 @@ function checkDir(dir) {
   const d = real(dir);
   const home = real(os.homedir());
   if (within(home, d)) throw fail('Refusing to mount your home folder, or a folder above it');
-  for (const secret of [DATA_DIR, BROKER_HOME, path.join(os.homedir(), '.overwatch')].map(real)) {
+  // Settings and sign-ins live in the home folder's hidden folders (~/.ssh, ~/.config, ~/.aws, …).
+  if (within(d, home) && path.relative(home, d).startsWith('.')) throw fail(`Refusing to mount ${dir}: hidden folders in your home hold settings and sign-ins`);
+  for (const secret of [DATA_DIR, BROKER_HOME].map(real)) {
     if (within(secret, d) || within(d, secret)) throw fail(`Refusing to mount ${dir}: it holds a broker's sign-ins`);
   }
   return d;
@@ -120,12 +123,12 @@ export async function create({ dir, agent = 'claude', awsProfile = null }) {
   const machine = machineName(id);
   try {
     const envFile = await writeEnvFile(id, record);
-    const shared = fs.existsSync(SHARED_DIR);
+    const shared = fs.existsSync(SHARED_DIR) ? real(SHARED_DIR) : null;
     const run = await cmd('docker', [
       'run', '-d', '--init', '--name', container, '--label', 'kanbarn=sandbox',
       '--add-host=host.docker.internal:host-gateway', '--env-file', envFile,
       '-v', `${HOME_VOLUME}:/home/node`, '-v', HC_STATE,
-      ...(shared ? ['-v', `${SHARED_DIR}:${SHARED_IN_CONTAINER}:ro`] : []),
+      ...(shared ? ['-v', `${shared}:${SHARED_IN_CONTAINER}:ro`] : []),
       '-v', `${folder}:${folder}`, '-w', folder,
       image, 'sleep', 'infinity',
     ], { timeout: 60_000 });

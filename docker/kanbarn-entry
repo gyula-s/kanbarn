@@ -5,7 +5,7 @@ if [ "${KANBARN_AGENT:-claude}" = codex ]; then
   mkdir -p "$CODEX_HOME"
   # Codex reads its home's AGENTS.md in every conversation.
   [ -z "${KANBARN_SESSION_NOTE:-}" ] || printf '%s\n' "$KANBARN_SESSION_NOTE" > "$CODEX_HOME/AGENTS.md"
-  # Settings → Skills & tools, in the copy Overwatch rewrites for Codex: each skill and agent
+  # The shared skills and tools, in their copy rewritten for Codex: each skill and agent
   # role is linked into this home, and the MCP servers come in as a config profile. Links
   # from an earlier start are redone, so a removed skill goes away.
   if [ -n "${KANBARN_SHARED_DIR:-}" ]; then
