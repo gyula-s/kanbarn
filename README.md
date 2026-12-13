@@ -99,10 +99,6 @@ A full review page in your browser: the diff with syntax highlighting, comment t
 suggestions, a pending review you submit as Comment, Approve or Request changes, checks and their logs, labels,
 reviewers, merge, and **Ask** on any line, which streams Claude's answer about that code.
 
-![The reviewer's Files changed tab: a pull request's diff, with the file list and Viewed boxes](docs/review-diff.jpg)
-
-![The reviewer's Conversation tab: the description, reviewers, assignees and labels](docs/review-conversation.jpg)
-
 - **Open it** with a card's **Review**, the **Reviews** button, or by Cmd-clicking a PR link in a terminal (with the
   *PR links from terminals* option set to *Kanbarn reviewer*).
 - **It acts as you.** It uses your own `gh` login, so what you do there happens on GitHub under your name. **Ask**
