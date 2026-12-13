@@ -27,6 +27,7 @@ COPY aws-config /usr/local/share/kanbarn/aws-config
 RUN npx --yes playwright@1.65.2 install-deps chromium \
     && rm -rf /var/lib/apt/lists/* /root/.npm
 
+COPY kanbarn-env.sh /etc/profile.d/kanbarn-env.sh
 COPY kanbarn-entry kanbarn-run kanbarn-sync kanbarn-sync-github kanbarn-cred kanbarn-sync-claude kanbarn-sync-codex /usr/local/bin/
 
 # GitHub auth comes from the broker over HTTPS; there are no SSH keys in here, so SSH

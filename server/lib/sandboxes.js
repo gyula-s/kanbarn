@@ -22,6 +22,9 @@ const HC_STATE = '/home/node/.local/state/herdr-core';
 // rewritten in codex/ with codex.config.toml. A link to a folder elsewhere works too.
 const SHARED_DIR = path.join(DATA_DIR, 'claude-shared');
 const SHARED_IN_CONTAINER = '/opt/kanbarn-shared';
+// herdr-core starts terminals with a clean environment, so the settings below also go into a shell file mounted
+// read-only here, which sessions and login shells read (docker/kanbarn-env.sh): the sandbox can't change it.
+const SESSION_ENV = '/etc/kanbarn/session.sh';
 const ID = /^[0-9a-f]{8}$/;
 const AGENTS = ['claude', 'codex'];
 
@@ -91,11 +94,11 @@ function checkDir(dir) {
   return d;
 }
 
-async function writeEnvFile(id, record) {
-  fs.mkdirSync(RUN_DIR, { recursive: true, mode: 0o700 });
-  const file = path.join(RUN_DIR, `${id}.env`);
-  const env = {
+export async function sandboxEnv(id, record) {
+  return {
     TERM: 'xterm-256color',
+    // Also in the image, but sessions start without the image's environment: the CLIs can't update in here.
+    DISABLE_AUTOUPDATER: '1',
     KANBARN_BROKER_URL: BROKER_URL,
     KANBARN_SESSION: id,
     KANBARN_BROKER_KEY: sandboxKey(id),
@@ -106,8 +109,30 @@ async function writeEnvFile(id, record) {
     ...(record.agent === 'codex' && { CODEX_HOME: `/home/node/.codex-sandboxes/${id}` }),
     ...(record.awsProfile && await awsEnv(record.awsProfile)),
   };
-  fs.writeFileSync(file, Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n') + '\n', { mode: 0o600 });
-  return file;
+}
+
+// For a session's shell: each setting unless the session already has its own, and not TERM, which is the
+// terminal's. Values are single-quoted, so nothing in them runs.
+export function sessionScript(env) {
+  const lines = Object.entries(env).filter(([k]) => k !== 'TERM').map(([k, v]) => {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) throw new Error(`Not a variable name: ${k}`);
+    return `[ -n "\${${k}+x}" ] || export ${k}='${String(v).replaceAll("'", "'\\''")}'`;
+  });
+  return `# This sandbox's settings, written by Kanbarn's server.\n${lines.join('\n')}\n`;
+}
+
+// The env file for `docker run`, and the same as a shell file for sessions. The shell file is readable by others
+// (inside the container, the session's user isn't this one), but RUN_DIR isn't, so only the container sees it.
+async function writeEnvFiles(id, record) {
+  fs.mkdirSync(RUN_DIR, { recursive: true, mode: 0o700 });
+  fs.chmodSync(RUN_DIR, 0o700); // also when it was made earlier, or by someone else's rules
+  const env = await sandboxEnv(id, record);
+  const envFile = path.join(RUN_DIR, `${id}.env`);
+  const shellFile = path.join(RUN_DIR, `${id}.sh`);
+  fs.writeFileSync(envFile, Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n') + '\n', { mode: 0o600 });
+  fs.writeFileSync(shellFile, sessionScript(env), { mode: 0o644 });
+  fs.chmodSync(shellFile, 0o644);
+  return { envFile, shellFile };
 }
 
 // Points the AWS CLI and SDKs at a config whose credential_process asks the broker.
@@ -143,14 +168,14 @@ export async function create({ dir, agent = 'claude', awsProfile = null }) {
   const container = containerName(id);
   const machine = machineName(id);
   try {
-    const envFile = await writeEnvFile(id, record);
+    const { envFile, shellFile } = await writeEnvFiles(id, record);
     const shared = fs.existsSync(SHARED_DIR) ? real(SHARED_DIR) : null;
     await router.ensureNetwork();
     const run = await cmd('docker', [
       'run', '-d', '--init', '--name', container, '--label', 'kanbarn=sandbox',
       '--network', router.NETWORK, '--network-alias', slug,
       '--add-host=host.docker.internal:host-gateway', '--env-file', envFile,
-      '-v', `${HOME_VOLUME}:/home/node`, '-v', HC_STATE,
+      '-v', `${HOME_VOLUME}:/home/node`, '-v', HC_STATE, '-v', `${shellFile}:${SESSION_ENV}:ro`,
       ...(shared ? ['-v', `${shared}:${SHARED_IN_CONTAINER}:ro`] : []),
       '-v', `${folder}:${folder}`, '-w', folder,
       image, 'sleep', 'infinity',
@@ -177,7 +202,7 @@ export async function remove(id) {
   if (!ID.test(id)) throw fail('Not a sandbox id');
   await cmd('hc', ['machine', 'rm', machineName(id)], { timeout: 30_000 });
   await cmd('docker', ['rm', '-f', '-v', containerName(id)], { timeout: 60_000 });
-  fs.rmSync(path.join(RUN_DIR, `${id}.env`), { force: true });
+  for (const ext of ['env', 'sh']) fs.rmSync(path.join(RUN_DIR, `${id}.${ext}`), { force: true });
   const records = load();
   const existed = id in records;
   delete records[id];
