@@ -49,7 +49,10 @@ layout stays as it was, and Ctrl+Shift+L switches back.
 
 ## Using it
 
-- **New session** (top right): a name, a folder, the assistant (Claude or Codex) and the lane it starts in.
+- **New session** (top right): a name, a folder, the assistant and the lane it starts in.
+  - **Assistant:** *Claude*, or *ChatGPT (Codex)* for OpenAI's Codex CLI. On this computer it needs that CLI
+    installed and signed in (`npm install -g @openai/codex`, then `codex login`); a sandbox has both built in and
+    signs in through the broker.
   - **GitHub repo** (optional): start typing to pick from the repos your `gh` login can reach, or paste any GitHub
     link. It's cloned into the folder itself, not a subfolder. If the folder is already a checkout of that repo,
     the session just starts there.

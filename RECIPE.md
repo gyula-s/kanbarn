@@ -53,7 +53,8 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 - **Lane menu** (⋯): Rename… (the name becomes an input in the header: Enter or clicking away saves, Esc cancels;
   double-clicking the name does the same), Move left/right, Add a lane after this, Start new sessions here, Delete
   lane… (second click confirms and says where its cards go: the lane before, or after for the first).
-- **New session**: Name, GitHub repo, Folder (with Browse…), Assistant (Claude or Codex, when both are installed),
+- **New session**: Name, GitHub repo, Folder (with Browse…), Assistant (Claude or ChatGPT (Codex), both always offered;
+  one not installed here gets a note and **Run in a sandbox**, and Start refuses it on this computer),
   Lane. The repo field lists the repos the person's `gh` login can reach as they type (name, "yours" or the owner,
   "private"), accepts owner/name or any GitHub link, and a link pasted into Folder moves to it. With a repo, the
   folder is checked as it's typed and again on Start:

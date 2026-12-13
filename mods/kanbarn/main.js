@@ -923,8 +923,12 @@ export default class Kanbarn extends View {
     this.broker = null; // `kanbarn status`, read when Sandbox is ticked: {claude, codex, github, aws} or {error}
     this.awsProfile = null;
     this.lane = newLane();
-    this.agentsList = [];
-    this.agent = null;
+    // Both always offered: a sandbox has both built in, even when this computer has only one.
+    this.agentsList = [
+      { key: "claude", name: "Claude", run: ["claude"], installed: null },
+      { key: "codex", name: "ChatGPT (Codex)", run: ["codex"], installed: null },
+    ];
+    this.agent = this.agentsList[0];
     this.error = null;
     this.busy = false;
     this.handle = cx.focus_handle();
@@ -948,9 +952,13 @@ export default class Kanbarn extends View {
     if (checking()) return;
     cx.spawn(async (cx) => {
       try {
-        this.agentsList = (await knownAgents()).filter((a) => a.installed && (a.key === "claude" || a.key === "codex"));
-      } catch { /* Claude by default */ }
-      this.agent = this.agentsList.find((a) => a.key === "claude") ?? this.agentsList[0] ?? null;
+        const known = await knownAgents();
+        for (const a of this.agentsList) {
+          const k = known.find((x) => x.key === a.key);
+          a.installed = Boolean(k?.installed);
+          if (k?.installed) a.run = k.run;
+        }
+      } catch { /* left unknown: Start then just tries */ }
       cx.notify();
     });
     cx.spawn(async (cx) => {
@@ -1037,6 +1045,7 @@ export default class Kanbarn extends View {
           }
         }
         const lane = bySpace() ? null : this.lane;
+        if (!this.sandboxed && this.agent.installed === false) throw new Error(`${this.agent.name} isn't installed on this computer: pick In a sandbox, or install it first.`);
         if (this.sandboxed) {
           this.status = "Starting the sandbox…";
           cx.notify();
@@ -1093,8 +1102,13 @@ export default class Kanbarn extends View {
       .when(!parseRepo(this.repo.value()), (el) => el.child(div().pt(6).text_size(11.5).text_color(t.dim).child(this.space
         ? `Starts in ${spaces().find((x) => x.id === this.space)?.name ?? "this space"}; a different folder picks its own space.`
         : "A folder that already has a space gets a new tab there; otherwise a new space.")))
-      .when(this.agentsList.length > 1, (el) => el.child(label("Assistant"))
-        .child(h_flex().gap(8).children(this.agentsList.map((a) => choice(`agent-${a.key}`, a.name, this.agent?.key === a.key, () => { this.agent = a; })))))
+      .child(label("Assistant"))
+      .child(h_flex().gap(8).children(this.agentsList.map((a) => choice(`agent-${a.key}`, a.name, this.agent.key === a.key, () => { this.agent = a; this.error = null; }))))
+      .when(this.agent.installed === false && !this.sandboxed, (el) => el.child(h_flex().pt(8).gap(10).items_center()
+        .child(div().flex_1().text_size(11.5).text_color(t.blocked).child(this.agent.key === "codex"
+          ? "Codex isn't installed on this computer. A sandbox has it built in; or install it here with: npm install -g @openai/codex"
+          : `${this.agent.name} isn't installed on this computer. A sandbox has it built in.`))
+        .child(this.button("use-sandbox", "Run in a sandbox", false, (cx) => this.toggleSandbox(cx)))))
       .child(label("Where it runs"))
       .child(h_flex().gap(8)
         .child(choice("run-host", "On this computer", !this.sandboxed, () => { if (this.sandboxed) this.sandboxed = false; }))
