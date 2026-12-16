@@ -41,9 +41,9 @@ layout stays as it was, and Ctrl+Shift+L switches back.
 
 - **Update:** `git pull`, then run the installer again.
 - **Remove:** delete `layouts/kanbarn.json`, `layouts/kanbarn.svg` and `mods/kanbarn/` from Herdr's folder, stop the server with
-  `hc kill kanbarn-server`, and delete `~/.kanbarn` (sandbox records, the broker's sign-ins and your routines). If
-  you used sandboxes, also remove the router and its network: `docker rm -f kanbarn-router` and
-  `docker network rm kanbarn-sandboxes`.
+  `hc kill kanbarn-server`, and delete `~/.kanbarn` (sandbox records, the broker's sign-ins, your routines and the
+  commands you've allowed). If you used sandboxes, also remove the router and its network:
+  `docker rm -f kanbarn-router` and `docker network rm kanbarn-sandboxes`.
 - **Herdr's folder** is `~/.config/herdr-app`, or `$HERDR_APP_HOME` when that's set. The installers copy into it
   rather than link: Herdr reloads what changes in its own folder, but doesn't see edits made through a link.
 - The installers also run `npm install` in `server/`, and write `mods/kanbarn/kanbarn.json` with where this checkout
@@ -73,6 +73,8 @@ layout stays as it was, and Ctrl+Shift+L switches back.
   ahead or past 90%. Hover for when you'd run out at this rate.
 - **Routines** (top right): commands typed into a card's session on a schedule; see [Routines](#routines).
 - **Reviews** (top right): PRs waiting for your review and your own open ones, in the reviewer.
+- **Project settings** (**⚙ Project** on an open session, or a card's **⋯**): a Start button for the project's dev
+  server and links to what it serves; see [Project settings](#project-settings).
 - **Drag cards** between lanes, or up and down within one. The order is kept.
 - **Lanes:** **+ Add lane** at the end of the board. Double-click a lane's name to rename it. Its **⋯** moves it,
   adds a lane after it, makes it where new sessions start, or deletes it (its cards move to the lane before).
@@ -151,6 +153,42 @@ card: tbc1f9850fa94f7f83381ac9eed7281301
 ---
 /school-briefing
 ```
+
+## Project settings
+
+A repo can say what its cards do, in a `.kanbarn.yml` at its root. Open it with **⚙ Project** on an open session, or
+**Project settings…** on a card's **⋯**. **Set up with Claude** starts a session that reads the repo and fills the file
+in; **Fill it in myself** gives you a form. For now it has one section, the dev server:
+
+```yaml
+# The dev server: gives the card Start and Stop, and a button for each link.
+run:
+  command: npm run dev
+  links:
+    Web: http://localhost:5173
+    Admin: http://localhost:8001
+```
+
+- **On the card:** **▶ Start**, **Stop** while it runs, and the first three links (the rest are in the dialog). Links on
+  localhost light up while the server runs. If it stops by itself the card says so, and the dialog has its last output.
+- **The switch** adds `enabled: false`, which hides the section and keeps its settings. Kanbarn changes only the
+  setting you touched, so your comments and layout stay; what it can't change safely it asks you to change by hand.
+- **Every checkout:** the file is part of the repo, so commit it, and each checkout has it once it pulls. Cards read
+  it again every 10 seconds.
+- **Allowing a command:** a repo's file can name any command, so nothing runs until you've seen that command and pressed
+  **Allow and start**. That covers every checkout of the repo (by its `origin`) until the command changes, and is kept
+  in `~/.kanbarn/approvals.json`. Allowing it in a sandbox doesn't allow it on your computer. Kanbarn doesn't check
+  the scripts a command calls.
+- **The command** runs in a login shell at the repo's root, and has to keep running: one that starts something in the
+  background and returns shows as ended. What's set up only for interactive shells (nvm in `.zshrc`, say) isn't there,
+  so load it in the command.
+- **One at a time:** if another checkout of the repo already runs its server on this computer, Start offers to stop
+  that one first, since both would want the same port.
+- **In a sandbox** it runs in the sandbox, and localhost links open at the sandbox's own address (`http://` only; bind
+  to 0.0.0.0).
+- **It keeps running** with the window closed, and stops when you end the checkout's last session from its card.
+
+In a terminal: `node bin/kanbarn.js project` in `server/`, with `--dir <folder>`.
 
 ## Health
 

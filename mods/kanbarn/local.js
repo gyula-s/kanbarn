@@ -7,7 +7,8 @@ const NAME = "kanbarn-server";
 
 export function openUrl(url) {
   const platform = window()?.platform;
-  if (platform === "windows") return exec("cmd", ["/c", "start", "", url]);
+  // Not `cmd /c start`: cmd would run what follows an & in the address, and a project's links come from its repo.
+  if (platform === "windows") return exec("rundll32", ["url.dll,FileProtocolHandler", url]);
   return exec(platform === "macos" ? "open" : "xdg-open", [url]);
 }
 

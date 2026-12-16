@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { parse, setEnabled, setRun } from '../lib/project-file.js';
+
+const FILE = `# Ours, laid out by hand.
+
+run:                          # the stack
+  command:   npm run dev      # vite + api
+  # Where things open
+  links:
+    Web:   http://localhost:5173    # the app
+    Admin: http://localhost:8001/
+
+# Keep me.
+`;
+const links = [{ name: 'Web', url: 'http://localhost:5173' }, { name: 'Admin', url: 'http://localhost:8001/' }];
+
+test('reads a command and links, and an empty or comment-only file as nothing set', () => {
+  const { run, error, warnings } = parse(FILE);
+  assert.equal(error, null);
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(run, { on: true, command: 'npm run dev', error: null,
+    links: [{ name: 'Web', url: 'http://localhost:5173' }, { name: 'Admin', url: 'http://localhost:8001/' }] });
+  assert.equal(parse('').run, null);
+  assert.equal(parse('# nothing yet\n').run, null);
+});
+
+test('a mistake is given with its line', () => {
+  assert.equal(parse('run:\n  command: "npm run dev\n').error.line > 0, true);
+  assert.deepEqual(parse('run:\n  command: a\n  command: b\n').error.line, 3);
+  assert.match(parse('run:\n  command: echo "a: b"\n').error.message, /quotes/);
+  assert.equal(parse('- a\n').error.line, 1);
+  assert.deepEqual(parse('run:\n  command: x\n  links:\n    Web: file:///etc/passwd\n').run.error.line, 4);
+  assert.match(parse('run:\n  enabled: maybe\n  command: x\n').run.error.message, /true or false/);
+  assert.match(parse('run:\n').run.error.message, /command or links/);
+  assert.match(parse('run:\n  command:\n    - a\n').run.error.message, /command needs/);
+});
+
+test('a setting it does not know is a warning, and the rest still works', () => {
+  const p = parse('rnu: 1\nrun:\n  command: x\n  prot: 1\n');
+  assert.deepEqual(p.warnings.map((w) => w.line), [1, 4]);
+  assert.equal(p.run.command, 'x');
+});
+
+test('only web links, and no command that hides part of itself', () => {
+  for (const url of ['javascript:alert(1)', 'file:///x', 'vscode://x', 'nope', '']) {
+    assert.match(parse(`run:\n  links:\n    A: "${url}"\n`).run.error.message, /http/, url);
+  }
+  for (const c of ['\\u202e', '\\u200b', '\\e[2K', '\\r']) {
+    assert.match(parse(`run:\n  command: "npm run dev${c} x"\n`).run.error.message, /hidden/, c);
+  }
+});
+
+test('turning it off and on again changes one line', () => {
+  const off = setEnabled(FILE, 'run', false);
+  assert.equal(off, FILE.replace('  command:   npm', '  enabled: false\n  command:   npm'));
+  assert.equal(parse(off).run.on, false);
+  assert.equal(setEnabled(off, 'run', true), off.replace('enabled: false', 'enabled: true'));
+});
+
+test('changing the command or a link keeps comments and spacing', () => {
+  assert.equal(setRun(FILE, { command: 'pnpm dev', links }), FILE.replace('npm run dev ', 'pnpm dev '));
+  assert.equal(setRun(FILE, { command: 'npm run dev', links: [{ ...links[0], url: 'http://localhost:3000' }, links[1]] }), FILE.replace('5173', '3000'));
+  assert.equal(setRun(FILE, { command: 'npm run dev', links }), FILE);
+});
+
+test('adding and removing links touches only their lines', () => {
+  const added = setRun(FILE, { command: 'npm run dev', links: [...links, { name: 'Story: book', url: 'http://localhost:6006' }] });
+  assert.equal(added, FILE.replace('8001/\n', '8001/\n    "Story: book": http://localhost:6006\n'));
+  assert.equal(setRun(added, { command: 'npm run dev', links }), FILE);
+  assert.equal(setRun(FILE, { command: 'npm run dev', links: [links[1]] }), FILE.replace(/ {4}Web:.*\n/, ''));
+  const none = setRun(FILE, { command: 'npm run dev', links: [] });
+  assert.deepEqual(parse(none).run.links, []);
+  assert.match(none, /# Keep me\./);
+});
+
+test('makes the file, and adds the section to one without it', () => {
+  const made = setRun('', { command: 'npm run dev', links });
+  assert.match(made, /^# Kanbarn:/);
+  assert.equal(parse(made).run.command, 'npm run dev');
+  const added = setRun('# mine\nother: 1', { command: 'x', links: [] });
+  assert.match(added, /^# mine\nother: 1\n\n# The dev server/);
+  assert.equal(parse(added).run.command, 'x');
+});
+
+test('Windows line endings, no last line break and one-line maps survive', () => {
+  const crlf = FILE.replaceAll('\n', '\r\n');
+  for (const t of [setEnabled(crlf, 'run', false), setRun(crlf, { command: 'x', links: [...links, { name: 'New', url: 'http://a.test' }] }), setRun('a: 1\r\n', { command: 'x' })]) {
+    assert.doesNotMatch(t, /[^\r]\n/);
+    assert.equal(parse(t).error, null);
+  }
+  assert.equal(setEnabled('run:\n  command: x', 'run', false), 'run:\n  enabled: false\n  command: x');
+  assert.equal(parse(setRun('run:\n  command: x', { command: 'x', links: [links[0]] })).run.links.length, 1);
+  const one = setEnabled('run: { command: "a, b", links: { W: "http://x.test" } } # c\n', 'run', false);
+  assert.match(one, / # c\n$/);
+  assert.deepEqual([parse(one).run.on, parse(one).run.command], [false, 'a, b']);
+});
+
+test('refuses what it cannot change safely, and leaves a broken file alone', () => {
+  assert.throws(() => setEnabled('run: [\n', 'run', false), /line/);
+  assert.throws(() => setEnabled('a: 1\n', 'run', false), /no run section/);
+  assert.throws(() => setRun('run:\n  command: |\n    a\n    b\n', { command: 'c' }), /by hand/);
+  assert.throws(() => setRun(FILE, { command: 'x', links: [links[0], links[0]] }), /same name/);
+  assert.throws(() => setRun(FILE, { command: '', links: [] }), /command, a link/);
+  // Changing the aliased map would change `base` as well.
+  assert.throws(() => setEnabled('base: &b\n  command: x\nrun: *b\n', 'run', false), /by hand/);
+});

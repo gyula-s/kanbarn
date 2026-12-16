@@ -1,6 +1,6 @@
 // Kanbarn: a kanban board of agent sessions, as a Herdr layout. One mod draws every part; props().part says which: "top" (the title bar),
 // "board" (the lanes of session cards), "panel" (the open session's header), "menu" (a card's menu), "lane" (a lane's
-// menu), "new" (the New session dialog), "signins", "routines" and "health" (their dialogs). A session is a Herdr tab; its lane is kept in shared state.
+// menu), "new" (the New session dialog), "signins", "routines", "health" and "project" (their dialogs). A session is a Herdr tab; its lane is kept in shared state.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import {
@@ -10,6 +10,7 @@ import {
 import { ensureServer, kanbarn, openPage, openReview, openUrl, prOf } from "./local.js";
 import { cardLine, followRoutines, initRoutinesDialog, initSchedule, refreshRoutines, routinesDialog, routinesOf, scheduleFields } from "./routines.js";
 import { followHealth, healthChip, healthDialog } from "./doctor.js";
+import { followProjects, hasProject, initProject, openProject, projectActions, projectDialog, projectLine, stopWithLast } from "./project.js";
 import { NAMES, initSignins, read as readSignins, ready, signinsPanel } from "./signins.js";
 import { parseRepo, looksLikeUrl, repoName, cachedRepos, loadRepos, matchRepos, checkRepoFolder, cloneInto } from "./repos.js";
 
@@ -277,6 +278,18 @@ async function importSessions() {
     : { title: `Imported ${list.length} sessions`, level: "success" });
 }
 
+// A new session beside a card, in its checkout and lane, that starts on `prompt`: in the card's sandbox if it has one.
+async function startBeside(s, folder, prompt) {
+  const codex = s.program?.key === "codex";
+  if (!isSandbox(s.space.machine)) return startSession({ folder, name: "Project settings", argv: [codex ? "codex" : "claude", prompt], lane: laneOf(s) });
+  const argv = ["kanbarn-run", ...(codex ? ["codex", "--no-alt-screen"] : ["claude"]), prompt];
+  const r = await exec("herdr-app", ["do", "tab.new", JSON.stringify({ space: s.space.id, folder, argv, focus: false, name: "Project settings" })]);
+  const out = JSON.parse(r.stdout || "{}");
+  if (r.code !== 0 || out.error) throw new Error(out.error || r.stderr.trim() || `herdr-app exited ${r.code}`);
+  if (out.tab) moveTo(out.tab, laneOf(s));
+  return out;
+}
+
 function openSignins() {
   openOverlay({ mod: MOD, kind: "dialog", width: 640, props: { part: "signins" } });
 }
@@ -304,6 +317,7 @@ export default class Kanbarn extends View {
     else if (this.part === "signins") { this.handle = cx.focus_handle(); initSignins(this, cx, () => true); }
     else if (this.part === "routines") initRoutinesDialog(this, cx, sessions);
     else if (this.part === "health") { this.handle = cx.focus_handle(); followHealth(this, cx, { every: 0, soon: 0 }); }
+    else if (this.part === "project") initProject(this, cx, sessions, startBeside);
     else cx.timer.every(30_000, (cx) => { this.now = Date.now(); cx.notify(); });
   }
 
@@ -322,7 +336,7 @@ export default class Kanbarn extends View {
 
   // What the routines and health parts borrow from the board's look.
   ui() {
-    return { button: (...a) => this.button(...a), chip: (...a) => this.chip(...a), field: (st) => this.field(st), sessions };
+    return { button: (...a) => this.button(...a), chip: (...a) => this.chip(...a), field: (st) => this.field(st), toggle: (...a) => this.toggle(...a), sessions, tildify };
   }
 
   render(cx) {
@@ -330,6 +344,7 @@ export default class Kanbarn extends View {
     if (this.part === "signins") return this.signinsDialog();
     if (this.part === "routines") return routinesDialog(this, this.ui());
     if (this.part === "health") return healthDialog(this, this.ui());
+    if (this.part === "project") return projectDialog(this, this.ui());
     if (this.part === "board") return this.board();
     if (this.part === "panel") return this.panel();
     if (this.part === "menu") return this.menu();
@@ -349,6 +364,7 @@ export default class Kanbarn extends View {
     this.drag = null; // {id, x, y, moved, lane, before}
     this.edit = null; // {id, input}
     followRoutines(this, cx, { poll: true });
+    followProjects(this, cx, sessions, { poll: true });
     if (checking()) return;
     // Routines run in Kanbarn's server, so it's started with the board rather than when Reviews first opens.
     cx.spawn(() => ensureServer().catch(() => { /* Health says why */ }));
@@ -612,7 +628,7 @@ export default class Kanbarn extends View {
     return h_flex().id(id).flex_none().h(22).px(7).gap(5).rounded(6).items_center().border(1).border_color(t.input).bg(t.raised)
       .text_size(11.5).text_color(t.foreground).cursor_pointer().hover((st) => st.bg(t.hover))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { cx.stop_propagation(); run(); })
+      .on_click((_e, cx) => { cx.stop_propagation(); run(cx); })
       .when(Boolean(tip), (el) => el.tooltip(tip))
       .children(children);
   }
@@ -633,6 +649,7 @@ export default class Kanbarn extends View {
     if (target) out.push(this.action(`review-${s.id}`, [div().child("Review")], () => openReview(target).catch(report("Couldn't open the reviewer")), "Open the PR in Kanbarn's reviewer"));
     if (repo) out.push(this.action(`gh-${s.id}`, [div().child("GitHub"), div().text_color(t.muted).child("↗")], () => openUrl(githubUrl(repo, s.branch)), `${repo}${s.branch ? ` at ${s.branch}` : ""} on GitHub`));
     if (s.cwd && !s.space.machine) out.push(this.action(`code-${s.id}`, [div().child("VS Code")], () => exec("code", ["-n", s.cwd])));
+    out.push(...projectActions(this, s, (...a) => this.action(...a), sessions));
     return h_flex().flex_wrap().gap(6).pt(3).children(out);
   }
 
@@ -654,6 +671,7 @@ export default class Kanbarn extends View {
       : div().w(8).h(8).flex_none().rounded(4).when(Boolean(s.agent), (el) => el.bg(color)).when(!s.agent, (el) => el.border(1).border_color(t.dim));
     const activity = this.activity(s);
     const routine = cardLine(this, s);
+    const broken = projectLine(s);
     const location = this.location(s);
     return v_flex().id(`card-${s.id}`).w_full().flex_none().gap(5).px(11).py(9).rounded(8)
       .bg(s.status === "blocked" ? t.raised : t.surface).border(1).border_color(isOpen ? t.accent : t.border)
@@ -684,6 +702,7 @@ export default class Kanbarn extends View {
         .child(this.more(`more-${s.id}`, () => this.openMenu(s))))
       .children(activity ? [activity] : [])
       .children(routine ? [routine] : [])
+      .children(broken ? [broken] : [])
       .children(location && !compact() ? [location] : [])
       // By space, the column already says where; a session only names its folder when it has wandered off.
       .when(!compact(), (el) => el.child(h_flex().gap(6).items_center().min_w(0)
@@ -698,7 +717,7 @@ export default class Kanbarn extends View {
   }
 
   openMenu(s) {
-    const items = 6 + lanes().length;
+    const items = 7 + lanes().length;
     openOverlay({ mod: MOD, kind: "popup", width: 230, height: items * 30 + 24, props: { part: "menu", tab: s.id } });
   }
 
@@ -720,6 +739,7 @@ export default class Kanbarn extends View {
       .child(item("m-rename", "Rename…", () => { done(); renameSession(s); }))
       .when(Boolean(s.cwd), (el) => el.child(item("m-code", "Open in VS Code", () => { done(); exec("code", ["-n", s.cwd]); })))
       .child(item("m-routine", routinesOf(this, s.id).length ? "Edit routine…" : "Add a routine…", () => { done(); openRoutines(s.id); }))
+      .when(hasProject(s), (el) => el.child(item("m-project", "Project settings…", () => { done(); openProject(s); })))
       .child(sep())
       .children(lanes().filter((l) => l.id !== current).map((l) => item(`m-lane-${l.id}`, `Move to ${l.name}`, () => { done(); place(s.id, l.id); })))
       .child(sep())
@@ -727,6 +747,7 @@ export default class Kanbarn extends View {
         if (!this.armed) { this.armed = true; cx.notify(); return; }
         done();
         if (shared(OPEN) === s.id) closeSession();
+        stopWithLast(s, sessions);
         // A sandbox's space ends with its last session, and the board then removes the sandbox.
         if (isSandbox(s.space.machine) && s.space.tabs.length === 1) run("space.close", { id: s.space.id, confirmed: true });
         else run("tab.close", { id: s.id, confirmed: true });
@@ -840,6 +861,7 @@ export default class Kanbarn extends View {
       .when(Boolean(s?.cwd), (el) => el.child(div().flex_1().min_w(0).truncate().font_family("JetBrains Mono").text_size(11).text_color(t.dim).child(tildify(s.cwd))))
       .when(!s?.cwd, (el) => el.child(div().flex_1()))
       .child(div().flex_none().text_size(11.5).text_color(t.dim).child("Keeps running when closed"))
+      .when(hasProject(s), (el) => el.child(noDrag(this.button("panel-project", "⚙ Project", false, () => openProject(s)))))
       .when(Boolean(s?.cwd) && !s?.space.machine, (el) => el.child(noDrag(this.button("panel-code", "Open in VS Code", false, () => exec("code", ["-n", s.cwd])))))
       .child(noDrag(this.button("panel-full", shared(FULL) ? "Exit full screen" : "Full screen", false, () => setFull(!shared(FULL)))))
       .child(noDrag(this.button("panel-close", "✕", false, () => closeSession())));
@@ -851,6 +873,14 @@ export default class Kanbarn extends View {
     return h_flex().id(id).h(28).px(10).items_center().rounded(7).border(1)
       .border_color(on ? t.accent : t.input).bg(on ? t.selected : t.raised).text_size(12.5).text_color(t.foreground)
       .cursor_pointer().on_click((_e, cx) => { action(); cx.notify(); }).child(text);
+  }
+
+  toggle(id, on, action) {
+    const t = theme();
+    return h_flex().id(id).w(30).h(17).px(2).flex_none().items_center().rounded(9).bg(on ? t.accent : t.input).cursor_pointer()
+      .when(on, (el) => el.justify_end()).tooltip(on ? "On: click to turn it off" : "Off: click to turn it on")
+      .on_click((_e, cx) => { cx.stop_propagation(); action(cx); })
+      .child(div().w(13).h(13).rounded(7).bg(t.foreground));
   }
 
   field(state) {
