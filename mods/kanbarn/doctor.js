@@ -1,7 +1,8 @@
 // Health on the board: `kanbarn doctor --json`, read now and then. The title bar always shows a chip, "✓ Healthy" or
 // "⚠ N to fix", and the Health dialog lists every check with its fix. When the board can't run `kanbarn` at all (the
 // checkout it was installed from is gone, say), it works out why itself, since the doctor can't run either. A check with
-// a `repair` also gets a Fix button: `kanbarn fix` does it in a process of its own, since installing reloads this board.
+// a `repair` also gets a Fix (or Update) button: `kanbarn fix` does it in a process of its own, since installing reloads
+// this board.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, closeOverlay, props, readTextFile, setShared, shared, theme, window } from "herdr";
@@ -104,16 +105,20 @@ export function followHealth(view, cx, { every = EVERY_MS, soon = 4000 } = {}) {
 const fixing = () => shared(FIXING)?.state === "running";
 
 export const problems = () => (reading()?.checks ?? []).filter((c) => BAD.has(c.level));
+// "2 things to fix", or, when nothing is wrong but there's something newer, that.
+const onlyNews = (bad) => bad.length > 0 && bad.every((c) => c.news);
 
 /**
  * The title bar's chip, always there: "✓ Healthy" in quiet colours while all is well (when it was last checked on
- * hover), "⚠ N to fix" in amber, or red when one breaks something, and "Checking…" before the first reading.
+ * hover), "↑ Update" when all there is to do is update, "⚠ N to fix" in amber, or red when one breaks something, and
+ * "Checking…" before the first reading.
  */
 export function healthChip(view, open) {
   const t = theme();
   const r = reading();
   const bad = problems();
-  const color = !r ? t.dim : bad.some((c) => c.level === "fail") ? t.ansi1 : bad.length ? t.blocked : t.muted;
+  const news = onlyNews(bad);
+  const color = !r ? t.dim : news ? t.accent : bad.some((c) => c.level === "fail") ? t.ansi1 : bad.length ? t.blocked : t.muted;
   const at = r ? new Date(r.at) : null;
   const tip = !r ? "Checking every part Kanbarn leans on"
     : bad.length ? bad.map((c) => `${c.title}: ${c.detail}`).join("\n")
@@ -124,7 +129,7 @@ export function healthChip(view, open) {
     .tooltip(tip)
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click((_e, cx) => { cx.stop_propagation(); open(); })
-    .child(!r ? "Checking…" : bad.length ? `⚠ ${bad.length} to fix` : "✓ Healthy");
+    .child(!r ? "Checking…" : news ? "↑ Update" : bad.length ? `⚠ ${bad.length} to fix` : "✓ Healthy");
 }
 
 /** The Health dialog. `ui.button` is the board's. */
@@ -137,23 +142,26 @@ export function healthDialog(view, ui) {
   const fix = shared(FIXING);
   const busy = fixing();
   const repairs = [...new Set(problems().map((c) => c.repair).filter(Boolean))];
+  let told = false; // whether a check shows why the last fix failed
   const groups = [...new Set(checks.map((c) => c.group))];
   const list = v_flex().id("health-list").max_h(520).overflow_y_scrollbar().gap(4);
   if (!checks.length) list.child(div().text_size(12).text_color(t.dim).child("Checking…"));
   for (const g of groups) {
     list.child(div().pt(8).text_size(11.5).font_semibold().text_color(t.muted).child(g));
     for (const c of checks.filter((x) => x.group === g)) {
-      const [m, color] = mark[c.level] ?? mark.off;
+      const [m, color] = c.news ? ["↑", t.accent] : mark[c.level] ?? mark.off;
       // A fix is a command to paste, so it gets Copy; a hint is advice in words.
       const command = c.fix && c.level !== "ok" ? c.fix : null;
       const repair = c.level !== "ok" ? c.repair : null;
       const failed = repair && fix?.state === "failed" && fix.names?.includes(repair) ? fix.error : null;
+      if (failed) told = true;
       const hint = c.hint && c.level !== "ok" ? c.hint : null;
       list.child(h_flex().id(`check-${c.id}`).gap(8).items_start().py(3)
         .child(div().w(14).flex_none().text_size(12.5).font_semibold().text_color(color).child(m))
         .child(v_flex().flex_1().min_w(0).gap(2)
           .child(h_flex().gap(6).child(div().flex_none().text_size(12.5).text_color(t.foreground).child(c.title))
             .child(div().min_w(0).text_size(12).text_color(c.level === "ok" || c.level === "off" ? t.dim : color).child(c.detail ?? "")))
+          .children((c.news ?? []).map((n) => div().min_w(0).truncate().text_size(11.5).text_color(t.foreground).child(`• ${n}`)))
           .when(Boolean(hint), (el) => el.child(div().text_size(11.5).text_color(t.muted).child(hint)))
           .when(Boolean(command), (el) => el.child(h_flex().gap(6).items_center()
             .child(div().min_w(0).truncate().font_family("JetBrains Mono").text_size(11).text_color(t.muted).child(command))
@@ -162,18 +170,24 @@ export function healthDialog(view, ui) {
               .child(view.copied === c.id ? "Copied" : "Copy"))
             .when(Boolean(repair), (el) => el.child(div().id(`fix-${c.id}`).flex_none().px(6).rounded(4).bg(t.raised).text_size(11).text_color(busy ? t.dim : t.accent)
               .when(!busy, (b) => b.cursor_pointer().on_click((_e, cx) => view.fix(cx, [repair])))
-              .child(busy && fix.names?.includes(repair) ? "Fixing…" : "Fix")))))
+              .child(repair === "update" ? (busy && fix.names?.includes(repair) ? "Updating…" : "Update") : busy && fix.names?.includes(repair) ? "Fixing…" : "Fix")))))
           .when(Boolean(failed), (el) => el.child(div().text_size(11.5).text_color(t.ansi1).child(failed)))));
     }
   }
   const bad = problems().length;
+  const news = onlyNews(problems());
+  // The installer can fail once the board's files are in place, and then every check about it passes.
+  const lost = fix?.state === "failed" && !told && Date.now() - (fix.at ?? Date.now()) < 60 * 60_000 ? fix : null;
   return v_flex().id("health-dialog").track_focus(view.handle)
     .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
     .w_full().p(18).gap(10).bg(t.popover).text_color(t.foreground)
     .child(h_flex().items_center().child(div().flex_1().text_size(15).font_semibold().child("Health"))
       .child(div().text_size(11).text_color(t.dim).child("Esc")))
     .child(div().text_size(12).text_color(t.muted).child(busy ? `${fix.what}…` : view.healthBusy ? "Checking every part Kanbarn leans on…"
-      : bad ? `${bad} thing${bad === 1 ? "" : "s"} to fix. The same checks run in a terminal as: node bin/kanbarn.js doctor (in server/).` : "All good."))
+      : news ? "Everything works, and there's something newer." : bad ? `${bad} thing${bad === 1 ? "" : "s"} to fix. The same checks run in a terminal as: node bin/kanbarn.js doctor (in server/).` : "All good."))
+    .when(Boolean(lost), (el) => el.child(h_flex().gap(8).items_center()
+      .child(div().flex_1().min_w(0).text_size(12).text_color(t.ansi1).child(lost?.error ?? ""))
+      .child(ui.button("health-retry", "Try again", false, (cx) => view.fix(cx, lost.names)))))
     .child(list)
     .child(h_flex().gap(8).justify_end()
       .when(repairs.length > 1, (el) => el.child(ui.button("health-fix", busy ? "Fixing…" : "Fix all", false, (cx) => view.fix(cx, repairs))))

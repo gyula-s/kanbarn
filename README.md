@@ -39,7 +39,7 @@ cd kanbarn
 Then press **Ctrl+Shift+L** in Herdr until the Kanbarn board shows, or pick it in **Settings → Look**. Your own
 layout stays as it was, and Ctrl+Shift+L switches back.
 
-- **Update:** `git pull`, then run the installer again.
+- **Update:** press **↑ Update** in the title bar when it shows, or `git pull` and run the installer again.
 - **Remove:** delete `layouts/kanbarn.json`, `layouts/kanbarn.svg` and `mods/kanbarn/` from Herdr's folder, stop the server with
   `hc kill kanbarn-server`, and delete `~/.kanbarn` (sandbox records, the broker's sign-ins and your routines). If
   you used sandboxes, also remove the router and its network: `docker rm -f kanbarn-router` and
@@ -158,11 +158,18 @@ The title bar always shows a health chip: **✓ Healthy**, or **⚠ N to fix** (
 when something Kanbarn leans on is wrong. Click it for every check and what fixes each one, with a Copy button. Two of
 them have a **Fix** button too: it runs the installer when the board is out of date, and restarts Kanbarn's server when
 that runs old code or has stopped (open reviews and sandboxes lose it for a moment). **Fix all** does both. Neither
-happens by itself, so edits in your checkout only reach the board when you say so. It
-checks in full when the board opens, every hour and when you press **Check again**, and has a quick look every 10
-minutes between, which leaves out the tools and sandboxes, since they start the most programs. It checks:
+happens by itself, so edits in your checkout only reach the board when you say so.
+
+When Kanbarn's repo has something newer, the chip says **↑ Update** (or it's one of the things to fix). Health then
+lists the latest changes, and **Update** gets them (`git pull --ff-only`), runs the installer, and restarts the server if
+its code changed. It only updates a checkout that's on `main` with no commits of its own, and never overwrites your
+edits: if one is in the way, it says which file. Kanbarn looks when the board opens and every hour.
+
+Health checks in full when the board opens, every hour and when you press **Check again**. In between it has a quick look
+every 10 minutes, which leaves out the tools and sandboxes, since they start the most programs. It checks:
 - Node.js
 - whether the installed board exists, matches this checkout, and runs from a checkout that's still there
+- whether Kanbarn's repo has newer changes than this checkout
 - whether Kanbarn's server is running current code
 - herdr-core
 - Claude, Codex, `gh`, git and VS Code

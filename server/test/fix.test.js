@@ -1,6 +1,6 @@
 // `kanbarn fix`, on a copy of the checkout with its own Herdr folder and stand-ins for hc and npm on the PATH.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -89,6 +89,76 @@ test('a failed installer says why and leaves the server alone', { skip }, async 
 test("a server that can't start says why", { skip }, async (t) => {
   const r = await setup(t, { serves: false }).run('fix', 'server');
   assert.match(r.stderr, /didn't come back: no room/);
+});
+
+// The copy as a clone on main, with the repo it came from one commit ahead of it.
+function behind(k, change) {
+  const git = (dir, ...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8' }).trim();
+  const [repo, theirs] = [k.p('repo'), k.p('theirs')];
+  git(k.p(), 'init', '-q', '-b', 'main', 'repo');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'Start');
+  git(k.p(), 'clone', '-q', 'repo', 'theirs');
+  git(repo, 'remote', 'add', 'origin', theirs);
+  change(path.join(theirs, 'server', 'lib'), path.join(theirs, 'mods', 'kanbarn'));
+  git(theirs, 'commit', '-qam', 'Better cards');
+  return { git: (...a) => git(repo, ...a), updates: async () => JSON.parse((await k.run('doctor', '--json')).stdout).find((c) => c.id === 'updates') };
+}
+
+test('an update is announced, then fetched, installed and put in use', { skip }, async (t) => {
+  const k = setup(t);
+  await k.run('fix', 'install', 'server');
+  const first = fs.readFileSync(k.p('pid'), 'utf8');
+  const r = behind(k, (lib, mod) => { for (const f of [path.join(lib, 'cron.js'), path.join(mod, 'main.js')]) fs.appendFileSync(f, '\n// newer\n'); });
+  const c = await r.updates();
+  assert.deepEqual([c.level, c.repair, c.news], ['warn', 'update', ['Better cards']]);
+  assert.equal((await k.check('updates')).level, 'warn'); // a quick look still knows
+  const fixed = await k.run('fix', 'update');
+  assert.equal(fixed.code, 0, fixed.stderr);
+  for (const id of ['updates', 'up-to-date', 'server']) assert.equal((await k.check(id)).level, 'ok', id);
+  assert.match(fs.readFileSync(k.p('app', 'mods', 'kanbarn', 'main.js'), 'utf8'), /newer/);
+  assert.notEqual(fs.readFileSync(k.p('pid'), 'utf8'), first);
+});
+
+test("an update that doesn't touch the server leaves it running", { skip }, async (t) => {
+  const k = setup(t);
+  await k.run('fix', 'install', 'server');
+  const first = fs.readFileSync(k.p('pid'), 'utf8');
+  behind(k, (_lib, mod) => fs.appendFileSync(path.join(mod, 'main.js'), '\n// newer\n'));
+  assert.equal((await k.run('fix', 'update')).code, 0);
+  assert.equal(fs.readFileSync(k.p('pid'), 'utf8'), first);
+});
+
+test("an update never touches someone's own work", { skip }, async (t) => {
+  const k = setup(t);
+  const r = behind(k, (lib) => fs.appendFileSync(path.join(lib, 'cron.js'), '\n// newer\n'));
+  const start = r.git('rev-parse', 'HEAD');
+  const refused = async (why) => {
+    assert.match((await k.run('fix', 'update')).stderr, why);
+    assert.doesNotMatch(k.log(), /^(npm|hc (run|kill))/m);
+  };
+  fs.appendFileSync(k.p('repo', 'server', 'lib', 'cron.js'), '\n// mine\n');
+  await refused(/local changes[^]*cron\.js/);
+  assert.match(fs.readFileSync(k.p('repo', 'server', 'lib', 'cron.js'), 'utf8'), /mine/);
+  r.git('commit', '-qam', 'Mine');
+  assert.equal((await r.updates()).repair, undefined);
+  await refused(/commits of its own/);
+  r.git('switch', '-qc', 'feature', start);
+  assert.deepEqual([(await r.updates()).level, (await r.updates()).repair], ['off', undefined]);
+  await refused(/on feature/);
+});
+
+test("without the network, or without git, it's no problem to fix", { skip }, async (t) => {
+  const k = setup(t);
+  assert.equal((await k.check('updates')).level, 'off');
+  const r = behind(k, (lib) => fs.appendFileSync(path.join(lib, 'cron.js'), '\n// newer\n'));
+  r.git('fetch', '-q', 'origin');
+  r.git('merge', '-q', '--ff-only', 'origin/main');
+  fs.renameSync(k.p('theirs'), k.p('gone'));
+  const c = await r.updates();
+  assert.equal(c.level, 'ok');
+  assert.match(c.detail, /couldn't look/);
+  assert.match((await k.run('fix', 'update')).stderr, /Couldn't get the update/);
 });
 
 test('only the named repairs', { skip }, async (t) => {
