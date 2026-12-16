@@ -1,6 +1,7 @@
 // Health on the board: `kanbarn doctor --json`, read now and then. The title bar always shows a chip, "✓ Healthy" or
 // "⚠ N to fix", and the Health dialog lists every check with its fix. When the board can't run `kanbarn` at all (the
-// checkout it was installed from is gone, say), it works out why itself, since the doctor can't run either.
+// checkout it was installed from is gone, say), it works out why itself, since the doctor can't run either. A check with
+// a `repair` also gets a Fix button: `kanbarn fix` does it in a process of its own, since installing reloads this board.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, closeOverlay, props, readTextFile, setShared, shared, theme, window } from "herdr";
@@ -11,6 +12,8 @@ const FULL_EVERY = 6; // of those looks, every sixth is in full: hourly
 const BAD = new Set(["fail", "warn"]);
 // The last reading, shared by every part: a check run from the Health dialog updates the title bar's chip too.
 const HEALTH = "kanbarn.health"; // {checks, at}
+const FIXING = "kanbarn.fix"; // what `kanbarn fix status` last said, shared like the reading
+const FIX_POLL_MS = 1_000;
 const reading = () => shared(HEALTH) ?? null;
 // What a quick look leaves out (server/lib/doctor.js SLOW_GROUPS): those keep their last full reading.
 const SLOW_GROUPS = ["Tools", "Sandboxes"];
@@ -59,7 +62,35 @@ export function followHealth(view, cx, { every = EVERY_MS, soon = 4000 } = {}) {
       }
     });
   };
+  // While a fix runs, follows it, then checks again. Also picks up one begun before a reload, or by another window.
+  const follow = (cx) => cx.spawn(async (cx) => {
+    if (view.fixReading) return;
+    view.fixReading = true;
+    try {
+      const now = JSON.parse(await kanbarn(["fix", "status", "--json"], 10_000));
+      if (JSON.stringify(now) !== JSON.stringify(shared(FIXING) ?? null)) setShared(FIXING, now);
+      if (now.state === "running") view.fixFollowed = true;
+      else if (view.fixFollowed && !view.healthBusy) { view.fixFollowed = false; view.checkHealth(cx, true); } // a check under way may predate the fix
+    } catch { /* kanbarn can't run just now (mid-install, say); the next look tells */ }
+    view.fixReading = false;
+    cx.notify();
+  });
+  view.fix = (cx, names) => {
+    if (fixing()) return;
+    setShared(FIXING, { state: "running", what: "Starting", names });
+    view.fixFollowed = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try { setShared(FIXING, JSON.parse(await kanbarn(["fix", ...names, "--bg", "--json"], 20_000))); } catch (e) {
+        view.fixFollowed = false;
+        setShared(FIXING, { state: "failed", names, error: String(e.message ?? e) });
+      }
+      cx.notify();
+    });
+  };
   if (checking()) return;
+  follow(cx);
+  cx.timer.every(FIX_POLL_MS, (cx) => { if (fixing() || view.fixFollowed) follow(cx); });
   cx.timer.after(soon, (cx) => view.checkHealth(cx));
   // Quick only on top of a full reading (one from a broken install has no slow checks to keep), and in full once an
   // hour, so a Docker or gh problem fixed or found since is noticed.
@@ -69,6 +100,8 @@ export function followHealth(view, cx, { every = EVERY_MS, soon = 4000 } = {}) {
     view.checkHealth(cx, !full);
   });
 }
+
+const fixing = () => shared(FIXING)?.state === "running";
 
 export const problems = () => (reading()?.checks ?? []).filter((c) => BAD.has(c.level));
 
@@ -101,6 +134,9 @@ export function healthDialog(view, ui) {
   const mark = { ok: ["✓", t.done], warn: ["!", t.blocked], fail: ["✗", t.ansi1], off: ["–", t.dim] };
   // A reading from before the dialog opened is shown until the fresh one lands.
   const checks = reading()?.checks ?? [];
+  const fix = shared(FIXING);
+  const busy = fixing();
+  const repairs = [...new Set(problems().map((c) => c.repair).filter(Boolean))];
   const groups = [...new Set(checks.map((c) => c.group))];
   const list = v_flex().id("health-list").max_h(520).overflow_y_scrollbar().gap(4);
   if (!checks.length) list.child(div().text_size(12).text_color(t.dim).child("Checking…"));
@@ -109,7 +145,9 @@ export function healthDialog(view, ui) {
     for (const c of checks.filter((x) => x.group === g)) {
       const [m, color] = mark[c.level] ?? mark.off;
       // A fix is a command to paste, so it gets Copy; a hint is advice in words.
-      const fix = c.fix && c.level !== "ok" ? c.fix : null;
+      const command = c.fix && c.level !== "ok" ? c.fix : null;
+      const repair = c.level !== "ok" ? c.repair : null;
+      const failed = repair && fix?.state === "failed" && fix.names?.includes(repair) ? fix.error : null;
       const hint = c.hint && c.level !== "ok" ? c.hint : null;
       list.child(h_flex().id(`check-${c.id}`).gap(8).items_start().py(3)
         .child(div().w(14).flex_none().text_size(12.5).font_semibold().text_color(color).child(m))
@@ -117,11 +155,15 @@ export function healthDialog(view, ui) {
           .child(h_flex().gap(6).child(div().flex_none().text_size(12.5).text_color(t.foreground).child(c.title))
             .child(div().min_w(0).text_size(12).text_color(c.level === "ok" || c.level === "off" ? t.dim : color).child(c.detail ?? "")))
           .when(Boolean(hint), (el) => el.child(div().text_size(11.5).text_color(t.muted).child(hint)))
-          .when(Boolean(fix), (el) => el.child(h_flex().gap(6).items_center()
-            .child(div().min_w(0).truncate().font_family("JetBrains Mono").text_size(11).text_color(t.muted).child(fix))
+          .when(Boolean(command), (el) => el.child(h_flex().gap(6).items_center()
+            .child(div().min_w(0).truncate().font_family("JetBrains Mono").text_size(11).text_color(t.muted).child(command))
             .child(div().id(`copy-${c.id}`).flex_none().px(6).rounded(4).bg(t.raised).text_size(11).text_color(t.accent).cursor_pointer()
-              .on_click((_e, cx) => { copyText(fix).then(() => { view.copied = c.id; cx.notify(); }, () => {}); })
-              .child(view.copied === c.id ? "Copied" : "Copy"))))));
+              .on_click((_e, cx) => { copyText(command).then(() => { view.copied = c.id; cx.notify(); }, () => {}); })
+              .child(view.copied === c.id ? "Copied" : "Copy"))
+            .when(Boolean(repair), (el) => el.child(div().id(`fix-${c.id}`).flex_none().px(6).rounded(4).bg(t.raised).text_size(11).text_color(busy ? t.dim : t.accent)
+              .when(!busy, (b) => b.cursor_pointer().on_click((_e, cx) => view.fix(cx, [repair])))
+              .child(busy && fix.names?.includes(repair) ? "Fixing…" : "Fix")))))
+          .when(Boolean(failed), (el) => el.child(div().text_size(11.5).text_color(t.ansi1).child(failed)))));
     }
   }
   const bad = problems().length;
@@ -130,10 +172,11 @@ export function healthDialog(view, ui) {
     .w_full().p(18).gap(10).bg(t.popover).text_color(t.foreground)
     .child(h_flex().items_center().child(div().flex_1().text_size(15).font_semibold().child("Health"))
       .child(div().text_size(11).text_color(t.dim).child("Esc")))
-    .child(div().text_size(12).text_color(t.muted).child(view.healthBusy ? "Checking every part Kanbarn leans on…"
+    .child(div().text_size(12).text_color(t.muted).child(busy ? `${fix.what}…` : view.healthBusy ? "Checking every part Kanbarn leans on…"
       : bad ? `${bad} thing${bad === 1 ? "" : "s"} to fix. The same checks run in a terminal as: node bin/kanbarn.js doctor (in server/).` : "All good."))
     .child(list)
     .child(h_flex().gap(8).justify_end()
+      .when(repairs.length > 1, (el) => el.child(ui.button("health-fix", busy ? "Fixing…" : "Fix all", false, (cx) => view.fix(cx, repairs))))
       .child(ui.button("health-again", view.healthBusy ? "Checking…" : "Check again", false, (cx) => view.checkHealth(cx)))
       .child(ui.button("health-done", "Done", true, () => closeOverlay(p.overlay))));
 }
