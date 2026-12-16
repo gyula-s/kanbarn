@@ -24,6 +24,9 @@ kanbarn sandbox ls [--json]
 kanbarn sandbox router           start the router that opens sandbox servers at http://<sandbox>-<port>.localhost:8800
 kanbarn sandbox rm <id>
 kanbarn doctor [--json] [--quick] check every part Kanbarn leans on, with the fix for anything wrong
+kanbarn fix install|server [--bg] [--json]
+                                 run the installer, or restart the server (both: kanbarn fix install server);
+                                 --bg returns at once, and kanbarn fix status says how it went
 kanbarn routines [ls] [--json]   the routines: a command or prompt typed into a card's session on a schedule
 kanbarn routines add --name <n> --when "<cron>" --card <tab id> --prompt <text> [--card-name <n>] [--clear on|off]
 kanbarn routines edit <slug> [--name …] [--when …] [--card …] [--card-name …] [--prompt …] [--clear on|off] [--paused on|off]
@@ -159,6 +162,16 @@ async function routinesCmd(sub = 'ls') {
   throw new Error(USAGE);
 }
 
+async function fixCmd() {
+  const F = await import('../lib/fix.js');
+  const names = rest.filter((a) => !a.startsWith('--'));
+  const line = (s) => ({ none: 'Nothing fixed yet.', running: `${s.what}…`, done: 'Fixed.', failed: `Failed: ${s.error}` })[s.state];
+  if (names[0] === 'status') return out(F.status(), line);
+  if (rest.includes('--bg')) return out(F.start(names), line);
+  await F.fix(names);
+  out(F.status(), line);
+}
+
 try {
   if (cmd === 'serve') {
     (await import('../lib/server.js')).serve();
@@ -171,6 +184,7 @@ try {
   else if (cmd === 'logout') { await SIGN_INS[rest[0]]?.logout(); console.log('Signed out.'); }
   else if (cmd === 'sandbox') await sandbox(rest[0]);
   else if (cmd === 'routines') await routinesCmd(rest[0]);
+  else if (cmd === 'fix') await fixCmd();
   else if (cmd === 'doctor') {
     const d = await import('../lib/doctor.js');
     const checks = await d.run({ quick: rest.includes('--quick') });

@@ -1,7 +1,8 @@
 // `kanbarn doctor`: checks each part Kanbarn leans on and says what fixes anything wrong. A check is
-// {id, group, title, level: ok|warn|fail|off, detail, fix, hint}: `fail` breaks the board or a feature you use, `warn`
+// {id, group, title, level: ok|warn|fail|off, detail, fix, hint, repair}: `fail` breaks the board or a feature you use, `warn`
 // is worth fixing, `off` is an optional part that isn't set up (sandboxes without Docker, say). `fix` is only ever a
 // command to paste in a terminal (the board offers to copy it); advice in words goes in `hint`.
+// `repair` names the one that `kanbarn fix` can do itself (fix.js), where there is one.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,8 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { codeFingerprint } from './fingerprint.js';
 import { DATA_DIR, PORT, childEnv } from './paths.js';
 
-const SERVER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const ROOT = path.dirname(SERVER);
+export const SERVER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const ROOT = path.dirname(SERVER);
 const APP = process.env.HERDR_APP_HOME || path.join(os.homedir(), '.config', 'herdr-app');
 // What install.sh copies, and what it leaves alone in the installed folder.
 const NOT_COPIED = new Set(['.import.json', 'gpui-kit.d.ts', 'jsconfig.json', 'kanbarn.json']);
@@ -36,7 +37,8 @@ const warn = problem('warn');
 const fail = problem('fail');
 const off = problem('off');
 const RESTART = 'hc kill kanbarn-server';
-const RESTARTS = 'The board starts it again, with the code as it is now'; // said with RESTART
+const RESTARTS = 'The board starts it again, with the code as it is now. Open reviews and sandboxes lose it for a moment'; // said with RESTART
+const REPAIRS = { [INSTALL]: 'install', [RESTART]: 'server' };
 const firstLine = (s) => String(s).split('\n')[0];
 
 function node() {
@@ -88,7 +90,7 @@ async function herdrCore() {
 }
 
 // The server keeps the code it started with: after an update it has to restart to pick up the new one.
-async function server() {
+export async function serverCheck() {
   let token;
   try { token = fs.readFileSync(path.join(DATA_DIR, 'web-token'), 'utf8').trim(); } catch { return warn("Kanbarn's server hasn't run yet", null, 'Open the board; it starts the server'); }
   let health;
@@ -177,7 +179,7 @@ export async function run({ quick = false } = {}) {
     ['node', 'Kanbarn', 'Node.js', () => node()],
     ['installed', 'Kanbarn', 'Board installed', () => installed()],
     ['up-to-date', 'Kanbarn', 'Board up to date', () => upToDate()],
-    ['server', 'Kanbarn', "Kanbarn's server", () => server()],
+    ['server', 'Kanbarn', "Kanbarn's server", () => serverCheck()],
     ['herdr-core', 'Herdr', 'herdr-core', () => herdrCore()],
     ['claude', 'Tools', 'Claude Code', () => tool('claude', ['--version'], 'Claude Code', 'warn', 'npm install -g @anthropic-ai/claude-code')],
     ['codex', 'Tools', 'Codex CLI', () => tool('codex', ['--version'], 'The Codex CLI', 'off', 'npm install -g @openai/codex')],
@@ -189,7 +191,10 @@ export async function run({ quick = false } = {}) {
     ['signins', 'Sandboxes', 'Sign-ins', () => signins()],
   ];
   const checks = await Promise.all(all.filter(([, group]) => !quick || !SLOW_GROUPS.includes(group)).map(async ([id, group, title, fn]) => {
-    try { return { id, group, title, ...(await fn()) }; } catch (e) { return { id, group, title, ...warn(`Couldn't check: ${e.message}`) }; }
+    try {
+      const c = await fn();
+      return { id, group, title, ...c, ...(Object.hasOwn(REPAIRS, c.fix ?? '') && { repair: REPAIRS[c.fix] }) };
+    } catch (e) { return { id, group, title, ...warn(`Couldn't check: ${e.message}`) }; }
   }));
   return [...checks, ...(await routineChecks().catch((e) => [{ id: 'routines', group: 'Routines', title: 'Routines', ...warn(`Couldn't check: ${e.message}`) }]))];
 }

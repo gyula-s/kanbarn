@@ -155,7 +155,10 @@ card: tbc1f9850fa94f7f83381ac9eed7281301
 ## Health
 
 The title bar always shows a health chip: **✓ Healthy**, or **⚠ N to fix** (amber, red when something is broken)
-when something Kanbarn leans on is wrong. Click it for every check and what fixes each one, with a Copy button. It
+when something Kanbarn leans on is wrong. Click it for every check and what fixes each one, with a Copy button. Two of
+them have a **Fix** button too: it runs the installer when the board is out of date, and restarts Kanbarn's server when
+that runs old code or has stopped (open reviews and sandboxes lose it for a moment). **Fix all** does both. Neither
+happens by itself, so edits in your checkout only reach the board when you say so. It
 checks in full when the board opens, every hour and when you press **Check again**, and has a quick look every 10
 minutes between, which leaves out the tools and sandboxes, since they start the most programs. It checks:
 - Node.js
@@ -166,7 +169,8 @@ minutes between, which leaves out the tools and sandboxes, since they start the 
 - Docker, the sandbox router and the sign-ins
 - each routine's card
 
-The same checks run in a terminal as `node bin/kanbarn.js doctor` in `server/`.
+The same checks run in a terminal as `node bin/kanbarn.js doctor` in `server/`, and the fixes as
+`node bin/kanbarn.js fix install server`.
 
 ## Sandboxed sessions (preview)
 

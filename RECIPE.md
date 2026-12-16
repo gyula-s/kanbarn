@@ -100,8 +100,10 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   the list (or closes, when it was opened from a card).
 - **Health** opens a dialog of checks grouped Kanbarn, Herdr, Tools, Sandboxes, Routines: a mark (✓ `done`, ! `blocked`,
   ✗ `ansi1`, – `dim`), the title and detail, and under a problem its advice in `muted` text and the command that fixes
-  it in mono with a **Copy** button (a check's `fix` is only ever a command to paste; words go in its `hint`); **Check
-  again** and **Done**. The server check compares the running server's code fingerprint (`/api/health`) with the
+  it in mono with a **Copy** button (a check's `fix` is only ever a command to paste; words go in its `hint`), and
+  **Fix** where the check names a `repair`; **Fix all** (with two or more of those), **Check again** and **Done**. A
+  failed fix says why under its check. **Fix** runs `kanbarn fix install|server --bg`, a process of its own (installing
+  reloads the board) that reports in `~/.kanbarn/fix.json`. The server check compares the running server's code fingerprint (`/api/health`) with the
   files now, by content, so an edit warns and switching branches and back doesn't.
 - **Sandboxes end with their space**: End session on a sandbox's last tab closes its space; every minute the board
   removes sandboxes (`kanbarn sandbox rm`) whose machine is connected but has no space, once they're 5 minutes old.
@@ -127,13 +129,13 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   checkout) beside them.
 - **Server** `server/` (Node, Express): the reviewer pages and API behind a cookie, `/broker/*` behind per-sandbox
   keys, `/api/health`, the routines' scheduler (a pass every 20s), and the `kanbarn` command (`serve`, `url`,
-  `usage`, `status`, `login`, `signin(s)`, `sandbox create|ls|router|rm`, `doctor [--quick]`,
+  `usage`, `status`, `login`, `signin(s)`, `sandbox create|ls|router|rm`, `doctor [--quick]`, `fix install|server|status`,
   `routines ls|add|edit|rm|run|when`). Routines are files in `~/.kanbarn/routines`, with `.state.json` and
   `.runs.jsonl` beside them.
 - **State** in `shared()`: `kanbarn.lanes` `[{id, name}]`, `kanbarn.newLane`, `kanbarn.cards` (tab → lane),
   `kanbarn.order` (tab ids top to bottom), `kanbarn.open`, `kanbarn.editLane`,
   `kanbarn.lastFolder`, `kanbarn.full` (`{px}` while full screen), `kanbarn.repos` (`{at, login, list}`, 10 minutes),
-  `kanbarn.routines` (the routine list the board reads), `kanbarn.health` (`{checks, at}`).
+  `kanbarn.routines` (the routine list the board reads), `kanbarn.health` (`{checks, at}`), `kanbarn.fix` (`{state, what, names, error}`).
 - **herdr**: `spaces`, `agents`, `panes`, `layout`, `layoutOptions`, `theme`, `shared`/`setShared`, `run`
   (`space.select`, `tab.select`, `layout.show`/`hide`, `pane.focus`, `tab.close`, `space.close`),
   `openOverlay`/`closeOverlay`, `exec`, `knownAgents`, `pickFolder`, `setAgentOrder`, `notify`,
@@ -143,7 +145,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   Windows), `hc read <terminal>` for blocked agents, `node server/bin/kanbarn.js usage --json` every minute (it reads the endpoints at most every 5 minutes, 10 after a 429, keeping the answer in `~/.kanbarn/usage.json`),
   `hc machine ls` and `kanbarn sandbox ls` every minute, `kanbarn routines --json` every 30s from the board (every 2
   minutes while there are none), `kanbarn doctor --json` 4s after the title bar opens and then `--quick` every 10
-  minutes (in full every hour), `kanbarn routines when` as a schedule is typed, `herdr-app do space.new|tab.new`, `git remote get-url origin` per folder (every 5 minutes; 200 kept), `code -n`, `open`/`xdg-open`/`cmd /c start`
+  minutes (in full every hour), `kanbarn fix status` every second while a fix runs, `kanbarn routines when` as a schedule is typed, `herdr-app do space.new|tab.new`, `git remote get-url origin` per folder (every 5 minutes; 200 kept), `code -n`, `open`/`xdg-open`/`cmd /c start`
   for links and `open`/`xdg-open`/`explorer` for folders.
 
 ## Watch out
@@ -173,7 +175,8 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   a folder with other files is refused.
 - A routine on a card, due in a minute, types /clear then its prompt into the card's idle agent, and the card's line
   moves to its next run; with the agent working, it waits and the card says so.
-- The health chip reads "✓ Healthy", and turns into "⚠ 1 to fix" with `kanbarn-server` killed until it's back.
+- The health chip reads "✓ Healthy", and turns into "⚠ 1 to fix" with `kanbarn-server` killed until it's back; **Fix** there
+  starts it again, and after an edit to a mod file **Fix** installs it.
 - Review on a card with a PR opens the reviewer in the browser, signed in, with the token gone from the address; the
   same address in a browser without the cookie gets 401.
 - The usage meters match Claude Code's own `/usage`.
