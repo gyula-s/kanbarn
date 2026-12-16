@@ -24,8 +24,9 @@ kanbarn sandbox ls [--json]
 kanbarn sandbox router           start the router that opens sandbox servers at http://<sandbox>-<port>.localhost:8800
 kanbarn sandbox rm <id>
 kanbarn doctor [--json] [--quick] check every part Kanbarn leans on, with the fix for anything wrong
-kanbarn fix install|server [--bg] [--json]
-                                 run the installer, or restart the server (both: kanbarn fix install server);
+kanbarn fix update|install|server [--bg] [--json]
+                                 get Kanbarn's latest version and put it in use, or only run the installer, or only
+                                 restart the server (both: kanbarn fix install server);
                                  --bg returns at once, and kanbarn fix status says how it went
 kanbarn routines [ls] [--json]   the routines: a command or prompt typed into a card's session on a schedule
 kanbarn routines add --name <n> --when "<cron>" --card <tab id> --prompt <text> [--card-name <n>] [--clear on|off]

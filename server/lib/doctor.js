@@ -1,8 +1,8 @@
 // `kanbarn doctor`: checks each part Kanbarn leans on and says what fixes anything wrong. A check is
-// {id, group, title, level: ok|warn|fail|off, detail, fix, hint, repair}: `fail` breaks the board or a feature you use, `warn`
+// {id, group, title, level: ok|warn|fail|off, detail, fix, hint, repair, news}: `fail` breaks the board or a feature you use, `warn`
 // is worth fixing, `off` is an optional part that isn't set up (sandboxes without Docker, say). `fix` is only ever a
 // command to paste in a terminal (the board offers to copy it); advice in words goes in `hint`.
-// `repair` names the one that `kanbarn fix` can do itself (fix.js), where there is one.
+// `repair` names the one that `kanbarn fix` can do itself (fix.js), where there is one. `news` is what an update brings, newest first.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { codeFingerprint } from './fingerprint.js';
 import { DATA_DIR, PORT, childEnv } from './paths.js';
+import { standing } from './updates.js';
 
 export const SERVER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const ROOT = path.dirname(SERVER);
@@ -20,6 +21,7 @@ const NOT_COPIED = new Set(['.import.json', 'gpui-kit.d.ts', 'jsconfig.json', 'k
 const WINDOWS = process.platform === 'win32';
 // The installer for this platform, as a fix to copy.
 const INSTALL = WINDOWS ? `cd "${ROOT}"; .\\install.ps1` : `cd "${ROOT}" && ./install.sh`;
+const UPDATE = WINDOWS ? `cd "${ROOT}"; git pull --ff-only; .\\install.ps1` : `cd "${ROOT}" && git pull --ff-only && ./install.sh`;
 
 // On Windows npm's and VS Code's commands are .cmd shims, which only a shell runs. The arguments are always this
 // file's own constants, never anything typed, so the shell has nothing to misread.
@@ -38,7 +40,7 @@ const fail = problem('fail');
 const off = problem('off');
 const RESTART = 'hc kill kanbarn-server';
 const RESTARTS = 'The board starts it again, with the code as it is now. Open reviews and sandboxes lose it for a moment'; // said with RESTART
-const REPAIRS = { [INSTALL]: 'install', [RESTART]: 'server' };
+const REPAIRS = { [UPDATE]: 'update', [INSTALL]: 'install', [RESTART]: 'server' };
 const firstLine = (s) => String(s).split('\n')[0];
 
 function node() {
@@ -78,6 +80,18 @@ function upToDate() {
   return stale.length
     ? warn(`The installed board differs from this checkout: ${stale.slice(0, 4).join(', ')}${stale.length > 4 ? ` and ${stale.length - 4} more` : ''}`, INSTALL)
     : ok('The installed board matches this checkout');
+}
+
+// Whether the repo this checkout came from has something newer. A branch other than main is someone working on Kanbarn.
+async function updatesCheck(fetch) {
+  const s = await standing(ROOT, { fetch });
+  if (!s) return off("This copy isn't a git checkout, so it can't look for updates");
+  const unsure = s.fetched && !s.fetched.ok ? " (couldn't look for newer ones just now)" : '';
+  const changes = `${s.behind} new change${s.behind === 1 ? '' : 's'}`;
+  if (!s.behind) return ok(`Up to date${unsure}`);
+  if (s.branch !== s.main) return off(`On ${s.branch ?? 'no branch'}, and ${s.main} has ${changes}`, null, `Switch the checkout to ${s.main} to update from here`);
+  if (s.ahead) return { ...warn(`${changes}, but this checkout has commits of its own`, null, `Bring ${s.main} up to date by hand`), news: s.news };
+  return { ...warn(`${changes}${unsure}`, UPDATE), news: s.news };
 }
 
 async function herdrCore() {
@@ -172,13 +186,14 @@ async function routineChecks() {
 // Groups `quick` leaves out: they start the most programs (Docker, gh over the network, VS Code) and rarely change.
 export const SLOW_GROUPS = ['Tools', 'Sandboxes'];
 
-/** Every check, in the order they're shown; `quick` leaves out SLOW_GROUPS, for the title bar's regular look. */
+/** Every check, in the order they're shown; `quick` leaves out SLOW_GROUPS and doesn't ask the network for updates, for the title bar's regular look. */
 export async function run({ quick = false } = {}) {
   const dockerCheck = quick ? null : await docker();
   const all = [
     ['node', 'Kanbarn', 'Node.js', () => node()],
     ['installed', 'Kanbarn', 'Board installed', () => installed()],
     ['up-to-date', 'Kanbarn', 'Board up to date', () => upToDate()],
+    ['updates', 'Kanbarn', 'Kanbarn updates', () => updatesCheck(!quick)],
     ['server', 'Kanbarn', "Kanbarn's server", () => serverCheck()],
     ['herdr-core', 'Herdr', 'herdr-core', () => herdrCore()],
     ['claude', 'Tools', 'Claude Code', () => tool('claude', ['--version'], 'Claude Code', 'warn', 'npm install -g @anthropic-ai/claude-code')],
@@ -207,7 +222,7 @@ export function format(checks) {
   let group;
   for (const c of checks) {
     if (c.group !== group) { group = c.group; lines.push(`${lines.length ? '\n' : ''}${group}`); }
-    lines.push(`  ${MARK[c.level]} ${c.title}: ${c.detail}${c.fix && c.level !== 'ok' ? `\n      fix: ${c.fix}` : ''}`);
+    lines.push(`  ${MARK[c.level]} ${c.title}: ${c.detail}${(c.news ?? []).map((n) => `\n      - ${n}`).join('')}${c.fix && c.level !== 'ok' ? `\n      fix: ${c.fix}` : ''}`);
   }
   const bad = checks.filter((c) => c.level === 'fail' || c.level === 'warn').length;
   lines.push('', bad ? `${bad} thing${bad === 1 ? '' : 's'} to fix.` : 'All good.');
