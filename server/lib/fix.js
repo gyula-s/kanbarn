@@ -1,5 +1,5 @@
-// `kanbarn fix`: the two problems the doctor finds that Kanbarn can put right itself, by name: `install` runs this
-// checkout's installer, `server` restarts Kanbarn's server with the code as it is now. Nothing else can be asked for,
+// `kanbarn fix`: the problems the doctor finds that Kanbarn can put right itself, by name: `update` brings this checkout
+// up to date, then does the others as needed, `install` runs its installer, `server` restarts Kanbarn's server with the code as it is now. Nothing else can be asked for,
 // so a check's text is never run as a command. Installing makes Herdr reload the board, which may take the program the
 // board was waiting on with it, so the board has the work done in a process of its own and reads how it went from a file.
 import { execFile, spawn } from 'node:child_process';
@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ROOT, SERVER, serverCheck } from './doctor.js';
 import { DATA_DIR, childEnv } from './paths.js';
+import { pull } from './updates.js';
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'kanbarn.js');
 const STATE = path.join(DATA_DIR, 'fix.json'); // {state: running|done|failed, what, names, error, pid, at}
@@ -52,13 +53,20 @@ async function server() {
   throw new Error(`The server didn't come back: ${said || check.detail}`);
 }
 
-const REPAIRS = { install: { run: install, what: 'Installing the board' }, server: { run: server, what: 'Restarting the server' } };
+const REPAIRS = {
+  update: { run: () => pull(ROOT), what: 'Getting the update' },
+  install: { run: install, what: 'Installing the board' },
+  server: { run: server, what: 'Restarting the server' },
+};
 
-/** The repairs asked for, once each, the installer first: it brings the packages the server starts with. */
+/**
+ * The repairs asked for, once each, in order: the installer brings the packages the server starts with, and an update
+ * reaches neither the board nor the server without them.
+ */
 export function plan(names) {
   const unknown = names.filter((n) => !Object.hasOwn(REPAIRS, n));
   if (unknown.length || !names.length) throw new Error(`Say what to fix: ${Object.keys(REPAIRS).join(', ')}`);
-  return Object.keys(REPAIRS).filter((n) => names.includes(n));
+  return Object.keys(REPAIRS).filter((n) => names.includes('update') || names.includes(n));
 }
 
 function write(value) {
@@ -81,6 +89,8 @@ export function status() {
 export async function fix(names) {
   const todo = plan(names);
   for (const name of todo) {
+    // An update that left the server's code alone needn't interrupt it.
+    if (name === 'server' && todo.includes('update') && (await serverCheck()).level === 'ok') continue;
     write({ state: 'running', what: REPAIRS[name].what, names: todo });
     try { await REPAIRS[name].run(); } catch (e) {
       write({ state: 'failed', names: [name], error: e.message });

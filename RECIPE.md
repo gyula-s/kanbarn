@@ -102,7 +102,10 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   ✗ `ansi1`, – `dim`), the title and detail, and under a problem its advice in `muted` text and the command that fixes
   it in mono with a **Copy** button (a check's `fix` is only ever a command to paste; words go in its `hint`), and
   **Fix** where the check names a `repair`; **Fix all** (with two or more of those), **Check again** and **Done**. A
-  failed fix says why under its check. **Fix** runs `kanbarn fix install|server --bg`, a process of its own (installing
+  failed fix says why under its check (or above the list, with **Try again**, when every check passes). The *Kanbarn
+  updates* check compares the checkout with `origin`'s main branch, lists up to five new commit subjects (`news`), and its
+  button reads **Update**: fast-forward, install, and restart the server if its code changed. On another branch it's only
+  a – line. When that's the only thing to do, the chip reads "↑ Update" in `accent`. **Fix** runs `kanbarn fix update|install|server --bg`, a process of its own (installing
   reloads the board) that reports in `~/.kanbarn/fix.json`. The server check compares the running server's code fingerprint (`/api/health`) with the
   files now, by content, so an edit warns and switching branches and back doesn't.
 - **Sandboxes end with their space**: End session on a sandbox's last tab closes its space; every minute the board
@@ -129,7 +132,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   checkout) beside them.
 - **Server** `server/` (Node, Express): the reviewer pages and API behind a cookie, `/broker/*` behind per-sandbox
   keys, `/api/health`, the routines' scheduler (a pass every 20s), and the `kanbarn` command (`serve`, `url`,
-  `usage`, `status`, `login`, `signin(s)`, `sandbox create|ls|router|rm`, `doctor [--quick]`, `fix install|server|status`,
+  `usage`, `status`, `login`, `signin(s)`, `sandbox create|ls|router|rm`, `doctor [--quick]`, `fix update|install|server|status`,
   `routines ls|add|edit|rm|run|when`). Routines are files in `~/.kanbarn/routines`, with `.state.json` and
   `.runs.jsonl` beside them.
 - **State** in `shared()`: `kanbarn.lanes` `[{id, name}]`, `kanbarn.newLane`, `kanbarn.cards` (tab → lane),
@@ -145,7 +148,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   Windows), `hc read <terminal>` for blocked agents, `node server/bin/kanbarn.js usage --json` every minute (it reads the endpoints at most every 5 minutes, 10 after a 429, keeping the answer in `~/.kanbarn/usage.json`),
   `hc machine ls` and `kanbarn sandbox ls` every minute, `kanbarn routines --json` every 30s from the board (every 2
   minutes while there are none), `kanbarn doctor --json` 4s after the title bar opens and then `--quick` every 10
-  minutes (in full every hour), `kanbarn fix status` every second while a fix runs, `kanbarn routines when` as a schedule is typed, `herdr-app do space.new|tab.new`, `git remote get-url origin` per folder (every 5 minutes; 200 kept), `code -n`, `open`/`xdg-open`/`cmd /c start`
+  minutes (in full every hour), `git fetch origin main` in Kanbarn's checkout with each full check, `kanbarn fix status` every second while a fix runs, `kanbarn routines when` as a schedule is typed, `herdr-app do space.new|tab.new`, `git remote get-url origin` per folder (every 5 minutes; 200 kept), `code -n`, `open`/`xdg-open`/`cmd /c start`
   for links and `open`/`xdg-open`/`explorer` for folders.
 
 ## Watch out
