@@ -94,6 +94,28 @@ function checkDir(dir) {
   return d;
 }
 
+// Every folder a sandbox was ever given, kept after the sandbox is gone: what it wrote there stays, git settings included.
+const SHARED_FOLDERS = path.join(DATA_DIR, 'sandbox-folders');
+const ownName = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+
+const sharedFolders = () => {
+  try { return fs.readFileSync(SHARED_FOLDERS, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+};
+function rememberFolder(folder) {
+  if (!sharedFolders().includes(folder)) fs.appendFileSync(SHARED_FOLDERS, `${JSON.stringify(folder)}\n`, { mode: 0o600 });
+}
+
+/** Whether a sandbox can write in this folder, or ever could. */
+export function sharedWith(folder) {
+  const at = ownName(folder);
+  return [...sharedFolders(), ...Object.values(load()).map((r) => r.dir)].some((dir) => within(at, ownName(dir)));
+}
+
+/** The command a sandbox's assistant starts with. */
+export const argvOf = ({ agent, shared }) => ['kanbarn-run', ...(agent === 'codex'
+  ? ['codex', '--no-alt-screen']
+  : ['claude', ...(shared ?? fs.existsSync(SHARED_DIR) ? ['--plugin-dir', `${SHARED_IN_CONTAINER}/plugin`] : [])])];
+
 export async function sandboxEnv(id, record) {
   return {
     TERM: 'xterm-256color',
@@ -162,14 +184,15 @@ export async function create({ dir, agent = 'claude', awsProfile = null }) {
   const id = crypto.randomBytes(4).toString('hex');
   const records = load();
   const slug = pickSlug(folder, id, records);
-  const record = { id, slug, dir: folder, agent, awsProfile: awsProfile || null, createdAt: new Date().toISOString() };
+  const record = { id, slug, dir: folder, agent, awsProfile: awsProfile || null, shared: fs.existsSync(SHARED_DIR), createdAt: new Date().toISOString() };
   // Saved before the container starts: its entrypoint asks the broker straight away.
   save({ ...records, [id]: record });
+  rememberFolder(folder);
   const container = containerName(id);
   const machine = machineName(id);
   try {
     const { envFile, shellFile } = await writeEnvFiles(id, record);
-    const shared = fs.existsSync(SHARED_DIR) ? real(SHARED_DIR) : null;
+    const shared = record.shared ? real(SHARED_DIR) : null;
     await router.ensureNetwork();
     const run = await cmd('docker', [
       'run', '-d', '--init', '--name', container, '--label', 'kanbarn=sandbox',
@@ -186,9 +209,7 @@ export async function create({ dir, agent = 'claude', awsProfile = null }) {
     const add = await cmd('hc', ['machine', 'add', '--via', `docker exec -i ${container} sh -c`, '--name', machine, '--install', '--json'], { timeout: 5 * 60_000 });
     if (!add.ok) throw fail(`hc machine add: ${add.stderr || add.stdout}`, 500);
     // kanbarn-run takes the broker's latest sign-ins first, so one made after the sandbox started still counts.
-    const argv = ['kanbarn-run', ...(agent === 'codex'
-      ? ['codex', '--no-alt-screen']
-      : ['claude', ...(shared ? ['--plugin-dir', `${SHARED_IN_CONTAINER}/plugin`] : [])])];
+    const argv = argvOf(record);
     const warning = await routing;
     return { ...record, container, machine, argv, url: router.urlPattern(slug), ...(warning && { warning }) };
   } catch (err) {
@@ -205,6 +226,7 @@ export async function remove(id) {
   for (const ext of ['env', 'sh']) fs.rmSync(path.join(RUN_DIR, `${id}.${ext}`), { force: true });
   const records = load();
   const existed = id in records;
+  if (existed) rememberFolder(records[id].dir); // one made before these were kept
   delete records[id];
   save(records);
   if (!existed) throw fail(`No sandbox ${id}`, 404);

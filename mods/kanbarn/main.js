@@ -7,10 +7,10 @@ import {
   spaces, agents, panes, run, props, exec, shared, setShared, theme, window, home, readTextFile, openOverlay,
   closeOverlay, pickFolder, knownAgents, layout, checking, setAgentOrder, appHome, writeTextFile, notify, layoutOptions,
 } from "herdr";
-import { ensureServer, kanbarn, openPage, openReview, openUrl, prOf } from "./local.js";
+import { ensureServer, isSandbox, kanbarn, openPage, openReview, openUrl, prOf } from "./local.js";
 import { cardLine, followRoutines, initRoutinesDialog, initSchedule, refreshRoutines, routinesDialog, routinesOf, scheduleFields } from "./routines.js";
 import { followHealth, healthChip, healthDialog } from "./doctor.js";
-import { followProjects, hasProject, initProject, openProject, projectActions, projectDialog, projectLine, stopWithLast, showsCode } from "./project.js";
+import { doProjectWork, followProjects, hasProject, initProject, openProject, projectActions, projectDialog, projectLine, stopWithLast, showsCode } from "./project.js";
 import { NAMES, initSignins, read as readSignins, ready, signinsPanel } from "./signins.js";
 import { parseRepo, looksLikeUrl, repoName, cachedRepos, loadRepos, matchRepos, checkRepoFolder, cloneInto } from "./repos.js";
 
@@ -47,7 +47,6 @@ function pace(label, w, now) {
   return { expected, ahead: w.utilization - expected, runsOutIn, short: runsOutIn < left };
 }
 const SANDBOX_GRACE_MS = 5 * 60_000; // a new sandbox gets this long to have its space made before it counts as unused
-const isSandbox = (machine) => /^sbx-[0-9a-f]{8}$/.test(machine ?? "");
 
 // Shows an error from a button's work, which has nowhere else to say it.
 const report = (title) => (e) => notify({ title, body: String(e?.message ?? e), level: "error" }); // a lane the menu asked the board to rename inline
@@ -246,8 +245,8 @@ async function startSandboxSession({ folder, name, argv, lane, awsProfile = null
 
 // Starts an assistant in a folder: a new tab in the space that already has that folder, otherwise a new space.
 // `made` maps folders to spaces made earlier in the same batch, which spaces() may not list yet.
-async function startSession({ folder, name, argv, lane }, made = new Map()) {
-  const space = made.get(folder) ?? spaces().find((s) => !s.machine && s.folder.replace(/\/+$/, "") === folder)?.id;
+async function startSession({ folder, name, argv, lane, space: given = null }, made = new Map()) {
+  const space = given ?? made.get(folder) ?? spaces().find((s) => !s.machine && s.folder.replace(/\/+$/, "") === folder)?.id;
   const args = space
     ? ["do", "tab.new", JSON.stringify({ space, folder, argv, focus: false, ...(name && { name }) })]
     : ["do", "space.new", JSON.stringify({ folder, argv, focus: false, ...(name && { tab: name }) })];
@@ -278,17 +277,8 @@ async function importSessions() {
     : { title: `Imported ${list.length} sessions`, level: "success" });
 }
 
-// A new session beside a card, in its checkout and lane, that starts on `prompt`: in the card's sandbox if it has one.
-async function startBeside(s, folder, prompt) {
-  const codex = s.program?.key === "codex";
-  if (!isSandbox(s.space.machine)) return startSession({ folder, name: "Project settings", argv: [codex ? "codex" : "claude", prompt], lane: laneOf(s) });
-  const argv = ["kanbarn-run", ...(codex ? ["codex", "--no-alt-screen"] : ["claude"]), prompt];
-  const r = await exec("herdr-app", ["do", "tab.new", JSON.stringify({ space: s.space.id, folder, argv, focus: false, name: "Project settings" })]);
-  const out = JSON.parse(r.stdout || "{}");
-  if (r.code !== 0 || out.error) throw new Error(out.error || r.stderr.trim() || `herdr-app exited ${r.code}`);
-  if (out.tab) moveTo(out.tab, laneOf(s));
-  return out;
-}
+// What starts a session beside a card, in its checkout and lane, running `argv`: in the card's sandbox if it has one.
+const beside = (s, folder, argv) => ({ folder, name: "Project settings", argv, lane: laneOf(s), space: isSandbox(s.space.machine) ? s.space.id : null });
 
 function openSignins() {
   openOverlay({ mod: MOD, kind: "dialog", width: 640, props: { part: "signins" } });
@@ -317,7 +307,7 @@ export default class Kanbarn extends View {
     else if (this.part === "signins") { this.handle = cx.focus_handle(); initSignins(this, cx, () => true); }
     else if (this.part === "routines") initRoutinesDialog(this, cx, sessions);
     else if (this.part === "health") { this.handle = cx.focus_handle(); followHealth(this, cx, { every: 0, soon: 0 }); }
-    else if (this.part === "project") initProject(this, cx, sessions, startBeside);
+    else if (this.part === "project") initProject(this, cx, sessions, { beside, agents: knownAgents });
     else cx.timer.every(30_000, (cx) => { this.now = Date.now(); cx.notify(); });
   }
 
@@ -332,6 +322,7 @@ export default class Kanbarn extends View {
     if (!checking()) read(cx);
     cx.timer.every(USAGE_MS, read);
     followHealth(this, cx);
+    doProjectWork(cx, sessions, startSession);
   }
 
   // What the routines and health parts borrow from the board's look.

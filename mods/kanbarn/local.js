@@ -3,6 +3,7 @@
 import { appHome, exec, home, readTextFile, window } from "herdr";
 
 export const PORT = 7710;
+export const isSandbox = (machine) => /^sbx-[0-9a-f]{8}$/.test(machine ?? "");
 const NAME = "kanbarn-server";
 
 export function openUrl(url) {

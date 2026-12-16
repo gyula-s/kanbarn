@@ -5,13 +5,15 @@ import { isDeepStrictEqual } from 'node:util';
 import YAML from 'yaml';
 
 export const FILE_NAME = '.kanbarn.yml';
-const SECTIONS = ['run', 'card'];
 const CARD_KEYS = ['vscode'];
 const RUN_KEYS = ['enabled', 'command', 'links'];
 const MAX_COMMAND = 2000;
 const MAX_LINKS = 20;
+const MAX_WARNINGS = 10;
 // Control characters, and the invisible or direction-changing ones that make a command read as something it isn't.
 const HIDDEN = /(?![\t\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+// In a command also the blank ones and odd spaces; a name may have them, since emoji are made with some.
+const BLANK = /[\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Zs}/u;
 
 const HEADER = `# Kanbarn: what this project's cards show and do. Commit it, and every checkout that has it gets the same.
 # Every section is optional. Change it here, or with the Project button on an open session in Kanbarn.
@@ -33,15 +35,21 @@ function open(text) {
   return { doc, lineOf: (node) => (node?.range ? lines.linePos(node.range[0]).line : null) };
 }
 
+// A key as it can be shown: it's the repo's text, so no control characters and not too much of it.
+function shown(key) {
+  const text = String(key?.value ?? key).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').trim();
+  return text.length > 40 ? `${text.slice(0, 40)}…` : text;
+}
+
 // The parser's own words, but for the mistake a command makes easily: an unquoted `echo "Error: x"`.
-const plainer = (e) => (/Nested mappings are not allowed/.test(e.message) ? 'Put quotes around a value that has a colon and a space in it'
+const plainer = (e) => (/Nested mappings are not allowed/.test(e.message) ? 'Put quotes around a value that has a colon and a space in it, and each setting on a line of its own'
   : e.message.split('\n')[0].replace(/ at line \d+, column \d+:?$/, ''));
 
 /** What's wrong with a command, or null. */
 export function commandProblem(v) {
   if (typeof v !== 'string' || !v.trim()) return 'command needs the command that starts it, such as npm run dev';
   if (v.length > MAX_COMMAND) return `command is longer than ${MAX_COMMAND} characters: put it in a script`;
-  if (HIDDEN.test(v)) return 'command has hidden characters in it';
+  if (HIDDEN.test(v) || BLANK.test(v)) return 'command has hidden characters in it';
   return null;
 }
 
@@ -67,18 +75,30 @@ export function parse(text) {
     return { ...out, error: { line: e.linePos?.[0]?.line ?? null, message: plainer(e) } };
   }
   if (doc.contents === null || (YAML.isScalar(doc.contents) && doc.contents.value === null)) return out;
-  if (!YAML.isMap(doc.contents)) return { ...out, error: { line: 1, message: 'This should be sections, such as run:' } };
+  if (!YAML.isMap(doc.contents)) return { ...out, error: { line: lineOf(doc.contents), message: 'This should be sections, such as run:' } };
+  // In one pass: looking each one up from the start of the document makes a file full of them take forever.
+  let lost = null;
+  const anchors = new Set();
+  YAML.visit(doc, (_key, node) => {
+    if (YAML.isAlias(node) && !anchors.has(node.source)) { lost = node; return YAML.visit.BREAK; }
+    if (node?.anchor) anchors.add(node.anchor);
+    return undefined;
+  });
+  if (lost) return { ...out, error: { line: lineOf(lost), message: `*${shown(lost.source)} stands for something this file doesn't have before it` } };
   for (const { key } of doc.contents.items) {
-    if (!SECTIONS.includes(key?.value)) out.warnings.push({ line: lineOf(key), message: `${key?.value ?? key} isn't a section Kanbarn knows` });
+    if (!Object.hasOwn(SECTIONS, String(key?.value))) out.warnings.push({ line: lineOf(key), message: `${shown(key)} isn't a section Kanbarn knows` });
   }
-  const pair = pairOf(doc.contents, 'run');
-  if (pair) out.run = readRun(doc, pair, lineOf, out.warnings);
-  const card = pairOf(doc.contents, 'card');
-  if (card) out.card = readCard(doc, card, lineOf, out.warnings);
+  for (const [name, read] of Object.entries(SECTIONS)) {
+    const pair = pairOf(doc.contents, name);
+    if (pair) out[name] = read(doc, pair, lineOf, out.warnings);
+  }
+  const more = out.warnings.length - MAX_WARNINGS;
+  if (more > 0) out.warnings.splice(MAX_WARNINGS, more, { line: null, message: `and ${more} more like these` });
   return out;
 }
 
-const pairOf = (map, key) => map.items.find((p) => p.key?.value === key) ?? null;
+// Compared as text: a key such as 3000 or true isn't text to YAML.
+const pairOf = (map, key) => map.items.find((p) => String(p.key?.value) === key) ?? null;
 const resolve = (doc, node) => (YAML.isAlias(node) ? node.resolve(doc) : node);
 
 // What the cards show: each true, false, or null where the file leaves it to Herdr's settings.
@@ -88,7 +108,7 @@ function readCard(doc, pair, lineOf, warnings) {
   if (map === null || (YAML.isScalar(map) && map.value === null)) return card;
   if (!YAML.isMap(map)) return { ...card, error: { line: lineOf(pair.key), message: 'card: needs settings under it, such as vscode: false' } };
   for (const { key, value } of map.items) {
-    if (!CARD_KEYS.includes(key?.value)) { warnings.push({ line: lineOf(key), message: `${key?.value ?? key} isn't a setting of card (it has ${CARD_KEYS.join(', ')})` }); continue; }
+    if (!CARD_KEYS.includes(key?.value)) { warnings.push({ line: lineOf(key), message: `${shown(key)} isn't a setting of card (it has ${CARD_KEYS.join(', ')})` }); continue; }
     const v = resolve(doc, value)?.value;
     if (typeof v === 'boolean') card[key.value] = v;
     else card.error ??= { line: lineOf(key), message: `card: ${key.value} is true or false` };
@@ -102,7 +122,7 @@ function readRun(doc, pair, lineOf, warnings) {
   const map = resolve(doc, pair.value);
   if (!YAML.isMap(map)) { bad(pair.key, 'needs a command or links under it'); return run; }
   for (const { key } of map.items) {
-    if (!RUN_KEYS.includes(key?.value)) warnings.push({ line: lineOf(key), message: `${key?.value ?? key} isn't a setting of run (it has ${RUN_KEYS.join(', ')})` });
+    if (!RUN_KEYS.includes(key?.value)) warnings.push({ line: lineOf(key), message: `${shown(key)} isn't a setting of run (it has ${RUN_KEYS.join(', ')})` });
   }
   const enabled = pairOf(map, 'enabled');
   if (enabled) {
@@ -128,6 +148,7 @@ function readRun(doc, pair, lineOf, warnings) {
         const url = resolve(doc, value)?.value;
         const problem = linkProblem(name, url);
         if (problem) bad(key, problem);
+        else if (run.links.some((x) => x.name === name)) bad(key, `has two links called ${name}`);
         else run.links.push({ name, url: url.trim() }); // as written, so saving the form leaves it be
       }
     }
@@ -135,6 +156,8 @@ function readRun(doc, pair, lineOf, warnings) {
   if (!run.error && !run.command && !run.links.length) bad(pair.key, 'needs a command or links under it');
   return run;
 }
+
+const SECTIONS = { run: readRun, card: readCard };
 
 // ---- changing it ------------------------------------------------------------------------------------------------
 
@@ -158,23 +181,50 @@ const mapAt = (doc, path) => path.reduce((node, key) => (YAML.isMap(node) ? pair
 // Each change takes and returns the whole text, and reads it again, since the one before moved everything after it.
 function put(text, path, key, value, { first = false } = {}) {
   const { doc } = open(text);
-  const map = mapAt(doc, path);
+  const parent = path.length ? pairAt(doc, path) : null;
+  const map = path.length ? parent?.value : doc.contents;
+  const under = parent && nextLine(text, parent.key.range[1]); // the line after the one that names the section
+  // There, but with nothing in it (or only comments): the lines go in under its name.
+  if (parent && isEmpty(text, map)) {
+    const indent = text.slice(lineStart(text, parent.key.range[0]), parent.key.range[0]);
+    if (!/^ *$/.test(indent)) throw new Error(BY_HAND);
+    return insertLines(text, under, `${indented(`${indent}  `, { [key]: value })}\n`);
+  }
   if (!YAML.isMap(map)) throw new Error(BY_HAND);
-  if (map.flow) return splice(text, map.range[0], map.range[1], flow({ ...map.toJS(doc), [key]: value }));
+  if (map.flow) return rewrite(text, map, { ...map.toJS(doc), [key]: value });
   const pair = pairOf(map, key);
   if (pair) {
-    if (pair.value && (!YAML.isScalar(pair.value) || String(pair.value.type).startsWith('BLOCK'))) throw new Error(BY_HAND);
-    const colon = text.indexOf(':', pair.key.range[1]);
-    const gap = /^[ \t]*/.exec(text.slice(colon + 1, pair.value?.range?.[0] ?? colon + 1))[0] || ' ';
-    return splice(text, colon + 1, Math.max(colon + 1, pair.value?.range?.[1] ?? 0), gap + scalar(value));
+    if (isEmpty(text, pair.value)) {
+      const gap = /^[ \t]*:/.exec(text.slice(pair.key.range[1]));
+      if (!gap) throw new Error(BY_HAND);
+      const at = pair.key.range[1] + gap[0].length;
+      return splice(text, at, at, ` ${scalar(value)}`);
+    }
+    if (!YAML.isScalar(pair.value) || String(pair.value.type).startsWith('BLOCK')) throw new Error(BY_HAND);
+    return splice(text, pair.value.range[0], pair.value.range[1], scalar(value));
   }
   const start = map.range[0];
   const indent = text.slice(lineStart(text, start), start);
   if (!/^ *$/.test(indent)) throw new Error(BY_HAND);
-  const body = `${indent}${scalar({ [key]: value }).replaceAll('\n', `\n${indent}`)}\n`;
-  if (first) return insertLines(text, lineStart(text, start), body);
+  const body = `${indented(indent, { [key]: value })}\n`;
+  // Above any comment, which is about the setting that comes after it.
+  if (first) return insertLines(text, under ?? lineStart(text, start), body);
   const end = endOf(map.items.at(-1));
   return insertLines(text, end > 0 && text[end - 1] === '\n' ? end : nextLine(text, end), body);
+}
+
+const pairAt = (doc, path) => {
+  const map = mapAt(doc, path.slice(0, -1));
+  return YAML.isMap(map) ? pairOf(map, path.at(-1)) : null;
+};
+// No value written at all, which isn't the same as `null` or `~`.
+const isEmpty = (text, node) => !node || (YAML.isScalar(node) && node.value === null && !node.anchor && !node.tag && node.range[0] === node.range[1]);
+const indented = (indent, v) => indent + scalar(v).replaceAll('\n', `\n${indent}`);
+
+// A { } is written again as a whole, so only one on a single line: over several it may have comments, and a layout.
+function rewrite(text, map, value) {
+  if (text.slice(map.range[0], map.range[1]).includes('\n')) throw new Error(BY_HAND);
+  return splice(text, map.range[0], map.range[1], flow(value));
 }
 
 function drop(text, path, key) {
@@ -185,23 +235,45 @@ function drop(text, path, key) {
   if (map.flow) {
     const rest = map.toJS(doc);
     delete rest[key];
-    return splice(text, map.range[0], map.range[1], flow(rest));
+    return rewrite(text, map, rest);
   }
   const end = endOf(pair);
   return splice(text, lineStart(text, pair.key.range[0]), end > 0 && text[end - 1] === '\n' ? end : nextLine(text, end), '');
 }
 
+// Null in a { }, which is written again anyway.
+function rename(text, path, from, to) {
+  const { doc } = open(text);
+  const map = mapAt(doc, path);
+  const key = YAML.isMap(map) && !map.flow ? pairOf(map, from)?.key : null;
+  return key?.range ? splice(text, key.range[0], key.range[1], scalar({ [to]: 0 }).replace(/: 0$/, '')) : null;
+}
+
 // Reads the changed text back: it has to say exactly what was asked for, and nothing else may have moved.
 function checked(before, after, change) {
   const was = open(before).doc.toJS() ?? {};
-  const want = structuredClone(was);
+  const want = unshared(was);
   change(want);
-  const { doc } = open(after);
-  if (doc.errors.length || !isDeepStrictEqual(doc.toJS() ?? {}, want)) throw new Error(BY_HAND);
   const now = parse(after);
-  const problem = now.error ?? now.run?.error ?? now.card?.error;
-  if (problem) throw new Error(problem.message);
+  let got;
+  // Reading it fails when what an alias stands for went.
+  try { got = open(after).doc.toJS() ?? {}; } catch { throw new Error(BY_HAND); }
+  if (now.error || !isDeepStrictEqual(unshared(got), want)) throw new Error(BY_HAND);
+  // A mistake that was there already, perhaps in another section, doesn't stop this change.
+  const old = parse(before);
+  for (const name of Object.keys(SECTIONS)) {
+    const problem = now[name]?.error;
+    if (problem && problem.message !== old[name]?.error?.message) throw new Error(problem.message);
+  }
   return after;
+}
+
+// What an alias stands for is one object in two places; changing it here must not change it there.
+function unshared(v, inside = []) {
+  if (!v || typeof v !== 'object') return v;
+  if (inside.includes(v)) throw new Error(BY_HAND); // it holds itself
+  const below = (x) => unshared(x, [...inside, v]);
+  return Array.isArray(v) ? v.map(below) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, below(x)]));
 }
 
 function refuseBroken(text) {
@@ -214,7 +286,7 @@ export function setEnabled(text, section, on) {
   if (section !== 'run') throw new Error(`No section called ${section}`);
   refuseBroken(text);
   if (!parse(text)[section]) throw new Error(`${FILE_NAME} has no ${section} section yet`);
-  return checked(text, put(text, [section], 'enabled', on, { first: true }), (v) => { v[section].enabled = on; });
+  return checked(text, put(text, [section], 'enabled', on, { first: true }), (v) => { v[section] = { ...v[section], enabled: on }; });
 }
 
 /** Sets the dev server's command and links ([{name, url}]), making the section, or the file, when there's none. */
@@ -235,20 +307,30 @@ export function setRun(text, { command = '', links = [] }) {
     const after = text.trim() ? insertLines(text, text.length, section) : HEADER + section;
     return checked(text, after, (v) => { v.run = run; });
   }
-  if (!YAML.isMap(has.value)) throw new Error(BY_HAND);
-  const was = has.value.toJS(doc);
+  if (!isEmpty(text, has.value) && !YAML.isMap(has.value)) throw new Error(BY_HAND);
+  const was = has.value?.toJS?.(doc) ?? {};
   let out = text;
-  if (!cmd) out = drop(out, ['run'], 'command');
-  else if (String(was.command ?? '').trim() !== cmd) out = put(out, ['run'], 'command', cmd);
-  const had = was.links ?? null;
-  if (!links.length) out = drop(out, ['run'], 'links');
-  else if (!had) out = put(out, ['run'], 'links', want);
-  else {
-    // Added before any is dropped, so the list never goes empty on the way.
-    for (const [name, url] of Object.entries(want)) if (had[name] !== url) out = put(out, ['run', 'links'], name, url);
-    for (const name of Object.keys(had)) if (!(name in want)) out = drop(out, ['run', 'links'], name);
+  // Everything is added before anything is dropped, so the section, or its links, never goes empty on the way.
+  if (cmd && String(was.command ?? '').trim() !== cmd) out = put(out, ['run'], 'command', cmd);
+  const had = was.links ?? {};
+  if (links.length && !pairAt(doc, ['run', 'links'])) out = put(out, ['run'], 'links', want);
+  else if (links.length) {
+    const gone = Object.keys(had).filter((name) => !Object.hasOwn(want, name));
+    const same = Object.keys(had).length === links.length;
+    for (const [i, [name, url]] of Object.entries(want).entries()) {
+      if (Object.hasOwn(had, name)) { if (had[name] !== url) out = put(out, ['run', 'links'], name, url); continue; }
+      // One with a new name keeps its place, and the comment above it.
+      const old = gone.find((g) => had[g] === url) ?? (same && gone.find((g) => Object.keys(had)[i] === g)) ?? null;
+      const renamed = old && rename(out, ['run', 'links'], old, name);
+      if (renamed) { out = renamed; gone.splice(gone.indexOf(old), 1); }
+      if (!renamed || had[old] !== url) out = put(out, ['run', 'links'], name, url);
+    }
+    for (const name of gone) out = drop(out, ['run', 'links'], name);
   }
+  if (!links.length) out = drop(out, ['run'], 'links');
+  if (!cmd) out = drop(out, ['run'], 'command');
   return checked(text, out, (v) => {
+    v.run ??= {};
     delete v.run.command;
     delete v.run.links;
     // A command only spaced differently was left alone.
@@ -264,14 +346,19 @@ export function setCard(text, key, value) {
   const pair = YAML.isMap(doc.contents) ? pairOf(doc.contents, 'card') : null;
   const was = pair ? pair.value?.toJS?.(doc) ?? null : null;
   if (value === null) {
-    if (!was || !(key in was)) return text;
-    if (Object.keys(was).length > 1) return checked(text, drop(text, ['card'], key), (v) => { delete v.card[key]; });
+    if (!was || !Object.hasOwn(was, key)) return text;
+    const from = lineStart(text, pair.key.range[0]);
+    const end = endOf(pair);
+    const ours = text.slice(from, text[end - 1] === '\n' ? end : nextLine(text, end));
+    // Somebody's comments in the section stay, and the section with them.
+    const noted = ours.split('\n').some((l) => l.includes('#') && !/^\s*["']?vscode["']?\s*:/.test(l));
+    const rest = Object.keys(was).length > 1;
+    if (rest || noted) return checked(text, drop(text, ['card'], key), (v) => { if (rest || pair.value.flow) delete v.card[key]; else v.card = null; });
     // The section goes with its last setting, and so does the comment Kanbarn gave it.
     const out = drop(text, [], 'card').replace(CARD_NOTE.replaceAll('\n', eolOf(text)), '');
     return checked(text, out, (v) => { delete v.card; });
   }
-  if (was) return checked(text, put(text, ['card'], key, value), (v) => { v.card[key] = value; });
-  if (pair) throw new Error(BY_HAND);
+  if (pair) return checked(text, put(text, ['card'], key, value), (v) => { v.card = { ...v.card, [key]: value }; });
   const section = `${CARD_NOTE}${scalar({ card: { [key]: value } })}\n`;
   return checked(text, text.trim() ? insertLines(text, text.length, section) : HEADER + section, (v) => { v.card = { [key]: value }; });
 }

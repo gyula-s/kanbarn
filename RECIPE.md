@@ -104,7 +104,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   the list (or closes, when it was opened from a card).
 - **Project settings** opens for the card's checkout: the file, its branch and "not committed yet" in mono `dim`; a
   `surface` box for the dev server with a switch, **Edit**, the command, Start or Stop, its links, and its last 12 lines
-  of output; a second box with *Default (shown)* / *Show* / *Hide* for the VS Code button; then **Set up with Claude** (a new session beside the card, on a prompt that describes the file), **Open
+  of output; a second box with *Default (shown)* / *Show* / *Hide* for the VS Code button; then **Set up with Claude** (or Codex; a new session beside the card, on a prompt that describes the file), **Open
   file** and **Done**. A command not allowed yet is in a `blocked` border with **Allow and start**; a card's Start opens
   the dialog then. With the repo's server running in another checkout, a card's Start asks for a second press ("Stop it
   in <card>, start here"). **Edit** is a form: the command, and a name and address per link. Ending a checkout's last
@@ -144,7 +144,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 - **Server** `server/` (Node, Express): the reviewer pages and API behind a cookie, `/broker/*` behind per-sandbox
   keys, `/api/health`, the routines' scheduler (a pass every 20s), and the `kanbarn` command (`serve`, `url`,
   `usage`, `status`, `login`, `signin(s)`, `sandbox create|ls|router|rm`, `doctor [--quick]`, `fix update|install|server|status`,
-  `routines ls|add|edit|rm|run|when`, `project show|cards|start|stop|output|turn|set-run|set-card`). `project-file.js` reads and
+  `routines ls|add|edit|rm|run|when`, `project show|cards|look|start|stop|output|turn|set-run|set-card`). `project-file.js` reads and
   edits `.kanbarn.yml` (the `yaml` package gives positions; edits replace only that text), and `project.js` keeps the
   allowed commands and runs dev servers as `hc` terminals named `kbdev-<hash of machine and root>`. Routines are files in `~/.kanbarn/routines`, with `.state.json` and
   `.runs.jsonl` beside them.
@@ -160,8 +160,8 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   user/repos` (paginated), `gh repo view`, `gh repo clone`, `git rev-parse`/`remote get-url`, `ls -A` (`dir /b` on
   Windows), `hc read <terminal>` for blocked agents, `node server/bin/kanbarn.js usage --json` every minute (it reads the endpoints at most every 5 minutes, 10 after a 429, keeping the answer in `~/.kanbarn/usage.json`),
   `hc machine ls` and `kanbarn sandbox ls` every minute, `kanbarn routines --json` every 30s from the board (every 2
-  minutes while there are none), `kanbarn project cards` every 10s, `kanbarn doctor --json` 4s after the title bar opens and then `--quick` every 10
-  minutes (in full every hour), `git fetch origin main` in Kanbarn's checkout with each full check, `kanbarn fix status` every second while a fix runs, `kanbarn routines when` as a schedule is typed, `herdr-app do space.new|tab.new`, `git remote get-url origin` per folder (every 5 minutes; 200 kept), `code -n`, `open`/`xdg-open`/`cmd /c start`
+  minutes while there are none), `kanbarn project cards` every 10s (for its own card, and `project look`, every 3s while Project settings is open), `kanbarn doctor --json` 4s after the title bar opens and then `--quick` every 10
+  minutes (in full every hour), `git fetch origin main` in Kanbarn's checkout with each full check, `kanbarn fix status` every second while a fix runs, `kanbarn routines when` as a schedule is typed, `herdr-app do space.new|tab.new`, `git remote get-url origin` per folder (every 5 minutes; 200 kept), `code -n`, `open`/`xdg-open`/`rundll32 url.dll`
   for links and `open`/`xdg-open`/`explorer` for folders.
 
 ## Watch out
@@ -194,7 +194,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 - A routine on a card, due in a minute, types /clear then its prompt into the card's idle agent, and the card's line
   moves to its next run; with the agent working, it waits and the card says so.
 - In a repo whose `.kanbarn.yml` has a command, Start shows the command first, then runs it; Web opens it, Stop frees its
-  port, and a second checkout's Start doesn't ask to allow it again.
+  port, and a second checkout's Start doesn't ask to allow it again (one a sandbox was given does).
 - The health chip reads "✓ Healthy", and turns into "⚠ 1 to fix" with `kanbarn-server` killed until it's back; **Fix** there
   starts it again, and after an edit to a mod file **Fix** installs it.
 - Review on a card with a PR opens the reviewer in the browser, signed in, with the token gone from the address; the

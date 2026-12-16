@@ -173,6 +173,11 @@ async function routinesCmd(sub = 'ls') {
 
 async function projectCmd(sub = 'show') {
   const P = await import('../lib/project.js');
+  // Said, rather than quietly acting on the current folder of this computer instead.
+  for (const n of ['dir', 'machine', 'allow']) {
+    const i = rest.findIndex((a) => a === `--${n}` || a.startsWith(`--${n}=`));
+    if (i >= 0 && (rest[i].includes('=') || !rest[i + 1] || rest[i + 1].startsWith('--'))) throw new Error(`Give --${n} its value after a space`);
+  }
   const dir = flag('dir') ?? process.cwd();
   const machine = flag('machine') ?? null;
   // What the board asks, for all its cards at once: [{dir, machine}] in, the same order out.
@@ -182,7 +187,8 @@ async function projectCmd(sub = 'show') {
       if (!v) return "Kanbarn can't see that folder from here.";
       const at = (p) => `${p.line ? `line ${p.line}: ` : ''}${p.message}`;
       const r = v.run;
-      return [v.file + (v.exists ? '' : ' (not there yet)'), v.error && `BROKEN ${at(v.error)}`, ...v.warnings.map((w) => `warning: ${at(w)}`),
+      if (v.gone) return `${v.root} isn't there any more, but its dev server still runs: kanbarn project stop --dir ${v.root}`;
+      return [v.file + (v.exists ? '' : ' (not there yet)'), v.error && `BROKEN ${at(v.error)}`, ...v.warnings.map((w) => `warning: ${at(w)}`), v.server.why,
         r && `run: ${r.error ? `BROKEN ${at(r.error)}` : `${r.on ? 'on' : 'off'}, ${v.server.state}`}`,
         r?.command && `  ${r.command}${r.approved ? '' : `\n  not allowed yet; to allow and start it: kanbarn project start --allow ${r.approval}`}`,
         ...(r?.links ?? []).map((l) => `  ${l.name}: ${l.opens.url ?? l.opens.why}`),
@@ -191,6 +197,7 @@ async function projectCmd(sub = 'show') {
   }
   if (sub === 'start') return out(await P.start(dir, machine, { allow: flag('allow') ?? null, replace: rest.includes('--replace') }), (v) => `Running: hc read ${v.address}`);
   if (sub === 'stop') return out(await P.stop(dir, machine), () => 'Stopped.');
+  if (sub === 'look') return out(await P.look(dir, machine), (v) => JSON.stringify(v, null, 2)); // what the board's dialog asks
   if (sub === 'output') return out(await P.output(dir, machine), (v) => v.join('\n'));
   if (sub === 'turn' && ['on', 'off'].includes(rest[2])) return out(P.turn(dir, machine, rest[1], rest[2] === 'on'), (v) => `Saved ${v.file}.`);
   const states = { on: true, off: false, default: null };

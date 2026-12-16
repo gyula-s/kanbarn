@@ -102,7 +102,10 @@ test('refuses what it cannot change safely, and leaves a broken file alone', () 
   assert.throws(() => setRun('run:\n  command: |\n    a\n    b\n', { command: 'c' }), /by hand/);
   assert.throws(() => setRun(FILE, { command: 'x', links: [links[0], links[0]] }), /same name/);
   assert.throws(() => setRun(FILE, { command: '', links: [] }), /command, a link/);
-  // Changing the aliased map would change `base` as well.
+  // What an alias stands for would change in both places.
+  assert.throws(() => setEnabled('run: &r\n  command: x\nother: *r\n', 'run', false), /by hand/);
+  assert.throws(() => setRun('run:\n  command: &c x\nother: *c\n', { command: 'y' }), /by hand/);
+  assert.equal(parse('run:\n  command: x\nother: *c\n').error.line, 3);
   assert.throws(() => setEnabled('base: &b\n  command: x\nrun: *b\n', 'run', false), /by hand/);
 });
 
@@ -126,4 +129,70 @@ test('what the cards show: on, off, or left to Herdr', () => {
   // Written by hand: its own comment isn't Kanbarn's to remove.
   assert.equal(setCard('# mine\ncard:\n  vscode: true\nrun:\n  command: x\n', 'vscode', null), '# mine\nrun:\n  command: x\n');
   assert.throws(() => setCard(FILE, 'other', true), /A card has/);
+});
+
+const W = 'http://localhost:1', X = 'http://localhost:2';
+
+test('a command can make way for links', () => {
+  assert.equal(setRun('run:\n  command: x\n', { links: [{ name: 'Web', url: W }] }), `run:\n  links:\n    Web: ${W}\n`);
+});
+
+test('a link named by a number is that link, and two of one name are a mistake', () => {
+  const file = `run:\n  links:\n    3000: ${W}\n    Web: ${W}\n`;
+  assert.equal(setRun(file, { links: [{ name: '3000', url: X }, { name: 'Web', url: W }] }), file.replace(W, X));
+  assert.equal(setRun(file, { links: [{ name: 'Web', url: W }] }), `run:\n  links:\n    Web: ${W}\n`);
+  assert.match(parse(`run:\n  links:\n    3000: ${W}\n    "3000": ${X}\n`).run.error.message, /two links/);
+});
+
+test('a renamed link keeps its place and its comments', () => {
+  const file = `run:\n  links:\n    # front\n    Web: ${W} # w\n    # back\n    API: ${X}\n`;
+  assert.equal(setRun(file, { links: [{ name: 'App', url: W }, { name: 'API', url: X }] }), file.replace('Web', 'App'));
+  assert.equal(setRun(file, { links: [{ name: 'App', url: 'http://a.test' }, { name: 'API', url: X }] }), file.replace('Web', 'App').replace(W, 'http://a.test'));
+  const odd = file.replace('Web', 'constructor');
+  assert.deepEqual(parse(setRun(odd, { links: [{ name: 'API', url: X }] })).run.links, [{ name: 'API', url: X }]);
+});
+
+test('comments stay with what they are about', () => {
+  assert.equal(setEnabled('run:\n  # Starts vite\n  command: x\n', 'run', false), 'run:\n  enabled: false\n  # Starts vite\n  command: x\n');
+  assert.equal(setRun('run:\n  command:\n    # needs docker\n    a\n', { command: 'b' }), 'run:\n  command:\n    # needs docker\n    b\n');
+  assert.equal(setCard('card:\n  # We use vim\n  vscode: false\nb: 1\n', 'vscode', null), 'card:\n  # We use vim\nb: 1\n');
+  assert.throws(() => setEnabled('run: {\n  command: x, # vite\n}\n', 'run', false), /by hand/);
+});
+
+test('a section with nothing in it yet can be filled in', () => {
+  for (const [before, after] of [['card:\n', 'card:\n  vscode: true\n'], ['card:', 'card:\n  vscode: true\n'], ['card: # c\n  # vscode: false\nb: 1\n', 'card: # c\n  vscode: true\n  # vscode: false\nb: 1\n'],
+    ['card:\n  vscode: # default\n', 'card:\n  vscode: true # default\n']]) assert.equal(setCard(before, 'vscode', true), after);
+  assert.equal(setRun('run:\n  command: y\n  links:\n    # Web: x\n', { command: 'y', links: [{ name: 'W', url: W }] }), `run:\n  command: y\n  links:\n    W: ${W}\n    # Web: x\n`);
+});
+
+test('a mistake elsewhere does not stop a change, and a broken section can be turned off', () => {
+  const broken = 'run:\n  command: x\n  links:\n    Web: localhost:3\n';
+  assert.equal(parse(setEnabled(broken, 'run', false)).run.on, false);
+  assert.equal(parse(setCard(broken, 'vscode', false)).card.vscode, false);
+  assert.equal(parse(setRun('run:\n  command: x\ncard:\n  vscode: maybe\n', { command: 'y' })).run.command, 'y');
+});
+
+test("a file's own words are shown clean and not without end", () => {
+  const [w] = parse('"\\e]0;hi\\a\\nAll checks passed, and then some more words": 1\n').warnings;
+  assert.doesNotMatch(w.message, /\p{Cc}/u);
+  assert.match(w.message, /…/);
+  const many = parse(Array.from({ length: 50 }, (_, i) => `k${i}: 1`).join('\n')).warnings;
+  assert.deepEqual([many.length, many.at(-1).message], [11, 'and 40 more like these']);
+  for (const c of ['\u3164', '\u2800', '\ufe0f', '\u00a0']) assert.match(parse(`run:\n  command: npm run dev${c}\u0078\n`).run.error.message, /hidden/);
+  assert.equal(parse(`run:\n  links:\n    ⚙️ Web: ${W}\n`).run.error, null);
+});
+
+test('leaving it to Herdr takes the section out unless it has comments of its own', () => {
+  const run = '# dev server\nrun:\n  command: x\n';
+  assert.equal(setCard(`card:\n  vscode: false\n${run}`, 'vscode', null), run);
+  assert.equal(setCard(`card:\n  "vscode": false # why\n${run}`, 'vscode', null), run);
+  assert.equal(parse(setCard('card: { vscode: false } # hi\n', 'vscode', null)).card.vscode, null);
+});
+
+test('an empty section can be turned off, and odd anchors get a plain answer, quickly', () => {
+  assert.equal(parse(setEnabled('run:\n  # command: x\n', 'run', false)).run.on, false);
+  assert.throws(() => setEnabled('a: &a [*a]\nrun:\n  command: x\n', 'run', false), /by hand/);
+  const before = Date.now();
+  assert.equal(parse(`a: &a 1\nb: [${'*a,'.repeat(20_000)}]\nrun:\n  command: x\n`).run.command, 'x');
+  assert.ok(Date.now() - before < 2_000);
 });

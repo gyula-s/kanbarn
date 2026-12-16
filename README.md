@@ -41,7 +41,7 @@ layout stays as it was, and Ctrl+Shift+L switches back.
 
 - **Update:** press **↑ Update** in the title bar when it shows, or `git pull` and run the installer again.
 - **Remove:** delete `layouts/kanbarn.json`, `layouts/kanbarn.svg` and `mods/kanbarn/` from Herdr's folder, stop the server with
-  `hc kill kanbarn-server`, and delete `~/.kanbarn` (sandbox records, the broker's sign-ins, your routines and the
+  `hc kill kanbarn-server`, stop any dev server still running from its card (or `hc kill` each `kbdev-…` in `hc ls`), and delete `~/.kanbarn` (sandbox records, the broker's sign-ins, your routines and the
   commands you've allowed). If you used sandboxes, also remove the router and its network:
   `docker rm -f kanbarn-router` and `docker network rm kanbarn-sandboxes`.
 - **Herdr's folder** is `~/.config/herdr-app`, or `$HERDR_APP_HOME` when that's set. The installers copy into it
@@ -95,10 +95,12 @@ Light, dark and colours come from Herdr's own **Theme** settings.
 
 ### What the board runs
 
-As you, on your machine: `gh` (to look up PRs, list your repos and clone), `git` (to read a folder's GitHub remote
-and check a folder before cloning), `hc read` (to show what a waiting agent asks), `herdr-app do` (to start sessions), `code` (Open in VS Code),
-your system's open command for links, and `node server/bin/kanbarn.js` from this checkout (the server, usage, sandboxes).
-It reads no files outside Herdr's folder except `~/.kanbarn/web-token`, to open the reviewer signed in.
+As you, on your machine: `gh` (to look up PRs, list your repos and clone), `git` (to read a folder's GitHub remote,
+check a folder before cloning, and tell which repo a project's settings and dev servers belong to), `hc read` (to show what a waiting agent asks), `herdr-app do` (to start sessions), `code` (Open in VS Code),
+your system's open command for links, and `node server/bin/kanbarn.js` from this checkout (the server, usage, sandboxes, projects).
+That last one reads the `.kanbarn.yml` at the root of each card's checkout, and once you've allowed a project's command
+and pressed Start, runs it under `hc`: [Project settings](#project-settings). The board itself reads no files outside
+Herdr's folder except `~/.kanbarn/web-token`, to open the reviewer signed in.
 
 ## The PR reviewer
 
@@ -159,7 +161,8 @@ card: tbc1f9850fa94f7f83381ac9eed7281301
 ## Project settings
 
 A repo can say what its cards do, in a `.kanbarn.yml` at its root. Open it with **⚙ Project** on an open session, or
-**Project settings…** on a card's **⋯**. **Set up with Claude** starts a session that reads the repo and fills the file
+**Project settings…** on a card's **⋯**. **Set up with Claude** (or Codex, on a Codex card or where only
+that is installed) starts a session that reads the repo and fills the file
 in; **Fill it in myself** gives you a form. It has two sections, both optional:
 
 ```yaml
@@ -185,12 +188,16 @@ card:
 - **Every checkout:** the file is part of the repo, so commit it, and each checkout has it once it pulls. Cards read
   it again every 10 seconds.
 - **Allowing a command:** a repo's file can name any command, so nothing runs until you've seen that command and pressed
-  **Allow and start**. That covers every checkout of the repo (by its `origin`) until the command changes, and is kept
-  in `~/.kanbarn/approvals.json`. Allowing it in a sandbox doesn't allow it on your computer. Kanbarn doesn't check
-  the scripts a command calls.
-- **The command** runs in a login shell at the repo's root, and has to keep running: one that starts something in the
-  background and returns shows as ended. What's set up only for interactive shells (nvm in `.zshrc`, say) isn't there,
-  so load it in the command.
+  **Allow and start**, and again when it changes. Kanbarn doesn't check the scripts a command calls. What you allowed is
+  kept in `~/.kanbarn/approvals/`. Allowing it covers:
+  - on your computer, every checkout of the repo (by its `origin`), and the repo's sandboxes;
+  - in a sandbox, the repo's sandboxes, but not your computer;
+  - only that folder, when the repo has no `origin` (its worktrees too), or on your computer when a sandbox was ever
+    given the folder: a sandbox can change what's in it, `origin` included. That goes for its
+    worktrees too. (A sandbox removed before Kanbarn kept track of this isn't known.)
+- **The command** runs at the repo's root, in your login shell (`cmd` on Windows, `bash` in a sandbox), and has to keep
+  running: one that starts something in the background and returns shows as ended. What's set up only for interactive
+  shells (nvm in `.zshrc`, say) isn't there, so load it in the command.
 - **One at a time:** if another checkout of the repo already runs its server on this computer, Start offers to stop
   that one first, since both would want the same port.
 - **In a sandbox** it runs in the sandbox, and localhost links open at the sandbox's own address (`http://` only; bind
