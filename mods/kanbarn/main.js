@@ -10,7 +10,7 @@ import {
 import { ensureServer, kanbarn, openPage, openReview, openUrl, prOf } from "./local.js";
 import { cardLine, followRoutines, initRoutinesDialog, initSchedule, refreshRoutines, routinesDialog, routinesOf, scheduleFields } from "./routines.js";
 import { followHealth, healthChip, healthDialog } from "./doctor.js";
-import { followProjects, hasProject, initProject, openProject, projectActions, projectDialog, projectLine, stopWithLast } from "./project.js";
+import { followProjects, hasProject, initProject, openProject, projectActions, projectDialog, projectLine, stopWithLast, showsCode } from "./project.js";
 import { NAMES, initSignins, read as readSignins, ready, signinsPanel } from "./signins.js";
 import { parseRepo, looksLikeUrl, repoName, cachedRepos, loadRepos, matchRepos, checkRepoFolder, cloneInto } from "./repos.js";
 
@@ -648,9 +648,9 @@ export default class Kanbarn extends View {
     const target = pr && prOf(pr.url);
     if (target) out.push(this.action(`review-${s.id}`, [div().child("Review")], () => openReview(target).catch(report("Couldn't open the reviewer")), "Open the PR in Kanbarn's reviewer"));
     if (repo) out.push(this.action(`gh-${s.id}`, [div().child("GitHub"), div().text_color(t.muted).child("↗")], () => openUrl(githubUrl(repo, s.branch)), `${repo}${s.branch ? ` at ${s.branch}` : ""} on GitHub`));
-    if (s.cwd && !s.space.machine) out.push(this.action(`code-${s.id}`, [div().child("VS Code")], () => exec("code", ["-n", s.cwd])));
+    if (s.cwd && !s.space.machine && showsCode(s)) out.push(this.action(`code-${s.id}`, [div().child("VS Code")], () => exec("code", ["-n", s.cwd])));
     out.push(...projectActions(this, s, (...a) => this.action(...a), sessions));
-    return h_flex().flex_wrap().gap(6).pt(3).children(out);
+    return out.length ? h_flex().flex_wrap().gap(6).pt(3).children(out) : null;
   }
 
   glyph(s) {
@@ -713,7 +713,7 @@ export default class Kanbarn extends View {
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .on_click((_e, cx) => { cx.stop_propagation(); reveal(s.cwd); }))
           .child(tildify(s.cwd)))))
-      .when(!compact(), (el) => el.child(this.actions(s)));
+      .when(!compact(), (el) => el.children([this.actions(s)].filter(Boolean)));
   }
 
   openMenu(s) {
@@ -872,7 +872,7 @@ export default class Kanbarn extends View {
     const t = theme();
     return h_flex().id(id).h(28).px(10).items_center().rounded(7).border(1)
       .border_color(on ? t.accent : t.input).bg(on ? t.selected : t.raised).text_size(12.5).text_color(t.foreground)
-      .cursor_pointer().on_click((_e, cx) => { action(); cx.notify(); }).child(text);
+      .cursor_pointer().on_click((_e, cx) => { action(cx); cx.notify(); }).child(text);
   }
 
   toggle(id, on, action) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parse, setEnabled, setRun } from '../lib/project-file.js';
+import { parse, setCard, setEnabled, setRun } from '../lib/project-file.js';
 
 const FILE = `# Ours, laid out by hand.
 
@@ -104,4 +104,26 @@ test('refuses what it cannot change safely, and leaves a broken file alone', () 
   assert.throws(() => setRun(FILE, { command: '', links: [] }), /command, a link/);
   // Changing the aliased map would change `base` as well.
   assert.throws(() => setEnabled('base: &b\n  command: x\nrun: *b\n', 'run', false), /by hand/);
+});
+
+test('what the cards show: on, off, or left to Herdr', () => {
+  assert.equal(parse(FILE).card, null);
+  assert.deepEqual(parse('card:\n').card, { vscode: null, error: null });
+  assert.equal(parse('card:\n  vscode: maybe\n').card.error.line, 2);
+  assert.match(parse('card: no\n').card.error.message, /vscode/);
+  assert.equal(parse('card:\n  vscod: true\n').warnings[0].line, 2);
+  for (const before of [FILE, FILE.replaceAll('\n', '\r\n')]) {
+    const off = setCard(before, 'vscode', false);
+    assert.ok(off.startsWith(before));
+    assert.equal(parse(off).card.vscode, false);
+    assert.equal(setCard(off, 'vscode', true), off.replace('vscode: false', 'vscode: true'));
+    assert.equal(setCard(off, 'vscode', null), before);
+  }
+  assert.equal(setCard('', 'vscode', null), '');
+  const made = setCard('', 'vscode', false);
+  assert.match(made, /^# Kanbarn:/);
+  assert.equal(parse(setCard(made, 'vscode', null)).error, null);
+  // Written by hand: its own comment isn't Kanbarn's to remove.
+  assert.equal(setCard('# mine\ncard:\n  vscode: true\nrun:\n  command: x\n', 'vscode', null), '# mine\nrun:\n  command: x\n');
+  assert.throws(() => setCard(FILE, 'other', true), /A card has/);
 });

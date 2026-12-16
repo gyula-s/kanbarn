@@ -37,6 +37,8 @@ kanbarn project [show] [--dir <folder>] [--machine <sandbox machine>] [--json]
 kanbarn project start [--allow <id>] [--replace] | stop | output
                                  the dev server; --allow lets the command "show" gave that id run, for this repo
 kanbarn project turn run on|off
+kanbarn project set-card vscode on|off|default
+                                 whether its cards have the VS Code button; default follows Herdr's Settings > Look
 kanbarn project set-run '{"command": "npm run dev", "links": [{"name": "Web", "url": "http://localhost:5173"}]}'`;
 
 async function usage() {
@@ -182,13 +184,16 @@ async function projectCmd(sub = 'show') {
       return [v.file + (v.exists ? '' : ' (not there yet)'), v.error && `BROKEN ${at(v.error)}`, ...v.warnings.map((w) => `warning: ${at(w)}`),
         r && `run: ${r.error ? `BROKEN ${at(r.error)}` : `${r.on ? 'on' : 'off'}, ${v.server.state}`}`,
         r?.command && `  ${r.command}${r.approved ? '' : `\n  not allowed yet; to allow and start it: kanbarn project start --allow ${r.approval}`}`,
-        ...(r?.links ?? []).map((l) => `  ${l.name}: ${l.opens.url ?? l.opens.why}`)].filter(Boolean).join('\n');
+        ...(r?.links ?? []).map((l) => `  ${l.name}: ${l.opens.url ?? l.opens.why}`),
+        v.card && `card: ${v.card.error ? `BROKEN ${at(v.card.error)}` : `VS Code button ${{ true: 'on', false: 'off' }[v.card.vscode] ?? 'default'}`}`].filter(Boolean).join('\n');
     });
   }
   if (sub === 'start') return out(await P.start(dir, machine, { allow: flag('allow') ?? null, replace: rest.includes('--replace') }), (v) => `Running: hc read ${v.address}`);
   if (sub === 'stop') return out(await P.stop(dir, machine), () => 'Stopped.');
   if (sub === 'output') return out(await P.output(dir, machine), (v) => v.join('\n'));
   if (sub === 'turn' && ['on', 'off'].includes(rest[2])) return out(P.turn(dir, machine, rest[1], rest[2] === 'on'), (v) => `Saved ${v.file}.`);
+  const states = { on: true, off: false, default: null };
+  if (sub === 'set-card' && Object.hasOwn(states, rest[2] ?? '')) return out(P.saveCard(dir, machine, rest[1], states[rest[2]]), (v) => `Saved ${v.file}.`);
   if (sub === 'set-run') return out(P.saveRun(dir, machine, JSON.parse(rest[1])), (v) => `Saved ${v.file}.`);
   throw new Error(USAGE);
 }

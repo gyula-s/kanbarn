@@ -85,6 +85,8 @@ layout stays as it was, and Ctrl+Shift+L switches back.
 In **Settings → Look**, while the board is shown:
 
 - **Cards:** *Full*, or *Compact* (just the name and status).
+- **VS Code button on cards:** *Show* (the default) or *Hide*, for every project that doesn't say itself in its
+  [Project settings](#project-settings).
 - **Session panel width:** *Drag* (keeps the width you drag it to), *Narrow* or *Wide*.
 - **PR links from terminals:** where a GitHub PR link opens when you Cmd-click (Ctrl-click) it in a terminal:
   *GitHub* (the default) or *Kanbarn reviewer*.
@@ -158,7 +160,7 @@ card: tbc1f9850fa94f7f83381ac9eed7281301
 
 A repo can say what its cards do, in a `.kanbarn.yml` at its root. Open it with **⚙ Project** on an open session, or
 **Project settings…** on a card's **⋯**. **Set up with Claude** starts a session that reads the repo and fills the file
-in; **Fill it in myself** gives you a form. For now it has one section, the dev server:
+in; **Fill it in myself** gives you a form. It has two sections, both optional:
 
 ```yaml
 # The dev server: gives the card Start and Stop, and a button for each link.
@@ -167,12 +169,19 @@ run:
   links:
     Web: http://localhost:5173
     Admin: http://localhost:8001
+
+# What this project's cards show.
+card:
+  vscode: false
 ```
 
 - **On the card:** **▶ Start**, **Stop** while it runs, and the first three links (the rest are in the dialog). Links on
   localhost light up while the server runs. If it stops by itself the card says so, and the dialog has its last output.
 - **The switch** adds `enabled: false`, which hides the section and keeps its settings. Kanbarn changes only the
   setting you touched, so your comments and layout stay; what it can't change safely it asks you to change by hand.
+- **VS Code button:** `vscode` shows or hides it on this project's cards. Left out (**Default** in the dialog), it
+  follows **Settings → Look → VS Code button on cards**, which is for every project. VS Code still opens from a card's
+  **⋯** and from an open session.
 - **Every checkout:** the file is part of the repo, so commit it, and each checkout has it once it pulls. Cards read
   it again every 10 seconds.
 - **Allowing a command:** a repo's file can name any command, so nothing runs until you've seen that command and pressed

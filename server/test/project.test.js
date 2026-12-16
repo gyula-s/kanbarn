@@ -154,3 +154,12 @@ test('settings are saved into the checkout, from any folder in it', async () => 
   assert.deepEqual([p.run.command, p.run.on], ['npm start', false]);
   assert.deepEqual(fs.readdirSync(dir).sort(), ['.git', '.kanbarn.yml', 'src']);
 });
+
+test("a card setting is saved on its own, and leaving it to Herdr makes no file", async () => {
+  const dir = checkout(null);
+  P.saveCard(dir, null, 'vscode', null);
+  assert.equal((await one(dir)).exists, false);
+  P.saveCard(dir, null, 'vscode', false);
+  const p = await one(dir);
+  assert.deepEqual([p.card.vscode, p.run], [false, null]);
+});

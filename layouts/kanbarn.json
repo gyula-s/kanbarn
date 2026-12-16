@@ -34,6 +34,22 @@
         }
       ]
     },
+    "vscode": {
+      "kind": "choice",
+      "label": "VS Code button on cards",
+      "description": "A project's own settings (⚙ Project on an open session) win over this.",
+      "default": "show",
+      "choices": [
+        {
+          "value": "show",
+          "label": "Show"
+        },
+        {
+          "value": "hide",
+          "label": "Hide"
+        }
+      ]
+    },
     "panel": {
       "kind": "choice",
       "label": "Session panel width",

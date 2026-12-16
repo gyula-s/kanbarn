@@ -3,7 +3,7 @@
 // (server/lib/project.js); this side only asks it through the `kanbarn project` command.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
-import { checking, closeOverlay, exec, notify, openOverlay, props, setShared, shared, theme } from "herdr";
+import { checking, closeOverlay, exec, layoutOptions, notify, openOverlay, props, setShared, shared, theme } from "herdr";
 import { kanbarn, openUrl } from "./local.js";
 
 const POLL_MS = 10_000;
@@ -20,6 +20,11 @@ const baseName = (p) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 export const projectOf = (s) => (here(s) ? shared(PROJECTS)?.[keyOf(s)] ?? null : null);
 /** Whether a card can have project settings: its files are on this computer (a sandbox's are). */
 export const hasProject = here;
+
+// Herdr's Settings → Look, for every project that doesn't say itself.
+const codeByDefault = () => (layoutOptions()?.vscode ?? "show") === "show";
+/** Whether a card has the VS Code button: its project's own setting, or else Herdr's. */
+export const showsCode = (s) => projectOf(s)?.card?.vscode ?? codeByDefault();
 
 /** Reads every card's project into shared state. */
 async function refresh(sessions) {
@@ -82,7 +87,7 @@ const problemText = (e) => `.kanbarn.yml${e.line ? ` line ${e.line}` : ""}: ${e.
 /** The line on a card whose settings file has a mistake in it. */
 export function projectLine(s) {
   const p = projectOf(s);
-  const e = p?.error ?? p?.run?.error;
+  const e = p?.error ?? p?.run?.error ?? p?.card?.error;
   if (!e) return null;
   return div().id(`project-bad-${s.id}`).min_w(0).truncate().text_size(11).text_color(theme().ansi1).tooltip(problemText(e)).cursor_pointer()
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -128,7 +133,7 @@ export function projectActions(view, s, button, sessions) {
 
 // ---- the dialog -------------------------------------------------------------------------------------------------
 
-const PROMPT = `Set up this project's Kanbarn settings. Kanbarn is a board that shows a card for each coding session, and the file .kanbarn.yml at the root of this repo says what its cards can do. If the file is there, improve it and keep its comments. It supports one section so far:
+const PROMPT = `Set up this project's Kanbarn settings. Kanbarn is a board that shows a card for each coding session, and the file .kanbarn.yml at the root of this repo says what its cards can do. If the file is there, improve it and keep its comments. It supports two sections so far:
 
 # The dev server: gives the card Start and Stop, and a button for each link.
 run:
@@ -136,6 +141,10 @@ run:
   command: npm run dev           # runs in a shell at the repo's root, and has to keep running (not detach) until stopped
   links:                         # names and http(s) addresses; localhost ones light up while it runs
     Web: http://localhost:5173
+
+# What this project's cards show. Leave this section out unless I ask for it.
+card:
+  vscode: false                  # whether cards have the VS Code button; left out, Herdr's Settings > Look decides
 
 1. Read the repo (README, package scripts, compose files, launch settings) to find how it's started for development and which address each part opens at: web, admin, API docs, Storybook and so on.
 2. Write .kanbarn.yml with a short comment on each section, and no settings beyond the ones above.
@@ -220,12 +229,13 @@ export function projectDialog(view, ui) {
   if (p.error) frame.child(note(problemText(p.error), t.ansi1));
   else if (p.run) frame.child(runSection(view, ui, s, p));
   else {
-    frame.child(note("This project has no settings yet. With a dev server set up, its cards get a Start button and links to what it serves. Claude can read the repo and fill it in, or you can."))
+    frame.child(note("This project has no dev server set up yet. With one, its cards get a Start button and links to what it serves. Claude can read the repo and fill it in, or you can."))
       .child(h_flex().child(ui.button("project-fill", "Fill it in myself", false, (cx) => { openForm(view, null); cx.notify(); })));
   }
   if (!p.run && p.server.state === "running") {
     frame.child(h_flex().gap(10).items_center().child(note("Its dev server is still running, from before the settings changed.")).child(stopButton(view, ui, s)));
   }
+  if (!p.error) frame.child(cardSection(view, ui, s, p));
   for (const w of p.warnings) frame.child(note(problemText(w), t.blocked));
   if (view.projectError) frame.child(note(view.projectError, t.ansi1));
   frame.child(div().text_size(11.5).text_color(t.dim).child("These settings are part of the repo: commit the file, and other checkouts have them once they pull it."));
@@ -234,6 +244,20 @@ export function projectDialog(view, ui) {
     .when(p.exists, (el) => el.child(ui.button("project-open", "Open file", false, () => exec("code", [p.file]))))
     .child(div().flex_1())
     .child(ui.button("project-done", "Done", p.exists, close)));
+}
+
+function cardSection(view, ui, s, p) {
+  const t = theme();
+  const now = p.card?.vscode ?? null;
+  const set = (word) => (cx) => view.projectAct(cx, s, "save", ["set-card", "vscode", word]);
+  return v_flex().gap(8).px(12).py(10).rounded(8).border(1).border_color(t.border).bg(t.surface)
+    .child(h_flex().gap(6).items_center()
+      .child(div().flex_1().text_size(13).font_semibold().child("VS Code button on cards"))
+      .child(ui.chip("card-code-default", codeByDefault() ? "Default (shown)" : "Default (hidden)", now === null, set("default")))
+      .child(ui.chip("card-code-on", "Show", now === true, set("on")))
+      .child(ui.chip("card-code-off", "Hide", now === false, set("off"))))
+    .when(Boolean(p.card?.error), (el) => el.child(div().text_size(12).text_color(t.ansi1).child(problemText(p.card?.error ?? {}))))
+    .child(div().text_size(11.5).text_color(t.dim).child("Default follows Herdr's Settings → Look. Opening VS Code from a card's ⋯ menu or an open session stays."));
 }
 
 const stopButton = (view, ui, s) => ui.button("run-stop", view.projectBusy ? "Stopping…" : "Stop", false, (cx) => view.projectAct(cx, s, "stop", ["stop"]));

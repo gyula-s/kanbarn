@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { FILE_NAME, parse, setEnabled, setRun } from './project-file.js';
+import { FILE_NAME, parse, setCard, setEnabled, setRun } from './project-file.js';
 import { DATA_DIR, childEnv } from './paths.js';
 import { urlPattern } from './router.js';
 import * as sandboxes from './sandboxes.js';
@@ -150,15 +150,15 @@ function shell(command, sandbox) {
 
 async function read(checkout, list) {
   const { root, machine, sandbox } = checkout;
-  const base = { root, machine, file: path.join(root, FILE_NAME), exists: false, error: null, warnings: [], run: null };
+  const base = { root, machine, file: path.join(root, FILE_NAME), exists: false, error: null, warnings: [], run: null, card: null };
   let text;
   try { text = readFile(root); } catch (e) { return { ...base, exists: true, error: { line: null, message: e.message } }; }
   const t = own(list, checkout);
   // A server still running when its section has gone has to stay stoppable.
   const server = { state: t?.state === 'live' ? 'running' : t?.reason === 'exited' ? 'ended' : 'stopped', exit: t?.exit_code ?? null, address: t?.address ?? null };
   if (text === null) return { ...base, server };
-  const { error, warnings, run } = parse(text);
-  const out = { ...base, exists: true, error, warnings, server };
+  const { error, warnings, run, card } = parse(text);
+  const out = { ...base, exists: true, error, warnings, card, server };
   if (!run) return out;
   const repo = await repoOf(root);
   const where = sandbox ? 'sandbox' : 'host';
@@ -247,9 +247,10 @@ function change(dir, machine, edit) {
   const file = path.join(root, FILE_NAME);
   const before = readFile(root);
   const after = edit(before ?? '');
-  if (after !== before) writeAtomic(file, after, before === null ? 0o644 : fs.lstatSync(file).mode & 0o777);
+  if (after !== (before ?? '')) writeAtomic(file, after, before === null ? 0o644 : fs.lstatSync(file).mode & 0o777);
   return { file };
 }
 
 export const turn = (dir, machine, section, on) => change(dir, machine, (text) => setEnabled(text, section, on));
 export const saveRun = (dir, machine, run) => change(dir, machine, (text) => setRun(text, run));
+export const saveCard = (dir, machine, key, value) => change(dir, machine, (text) => setCard(text, key, value));

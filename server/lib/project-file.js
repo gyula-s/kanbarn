@@ -5,7 +5,8 @@ import { isDeepStrictEqual } from 'node:util';
 import YAML from 'yaml';
 
 export const FILE_NAME = '.kanbarn.yml';
-const SECTIONS = ['run'];
+const SECTIONS = ['run', 'card'];
+const CARD_KEYS = ['vscode'];
 const RUN_KEYS = ['enabled', 'command', 'links'];
 const MAX_COMMAND = 2000;
 const MAX_LINKS = 20;
@@ -18,6 +19,9 @@ const HEADER = `# Kanbarn: what this project's cards show and do. Commit it, and
 const RUN_NOTE = `
 # The dev server: gives the card Start and Stop, and a button for each link.
 # Links on localhost light up while it runs. With enabled: false it's all hidden, and these settings are kept.
+`;
+const CARD_NOTE = `
+# What this project's cards show. These win over Herdr's Settings > Look; one left out follows it.
 `;
 
 const scalar = (v) => YAML.stringify(v, { lineWidth: 0 }).trimEnd();
@@ -52,11 +56,11 @@ export function linkProblem(name, url) {
 }
 
 /**
- * The file's text as {error, warnings, run}. `error` is for a file that can't be read at all; a section with something
+ * The file's text as {error, warnings, run, card}. `error` is for a file that can't be read at all; a section with something
  * wrong has its own `error` and the rest still works. Each is {line, message}.
  */
 export function parse(text) {
-  const out = { error: null, warnings: [], run: null };
+  const out = { error: null, warnings: [], run: null, card: null };
   const { doc, lineOf } = open(text);
   if (doc.errors.length) {
     const e = doc.errors[0];
@@ -69,11 +73,28 @@ export function parse(text) {
   }
   const pair = pairOf(doc.contents, 'run');
   if (pair) out.run = readRun(doc, pair, lineOf, out.warnings);
+  const card = pairOf(doc.contents, 'card');
+  if (card) out.card = readCard(doc, card, lineOf, out.warnings);
   return out;
 }
 
 const pairOf = (map, key) => map.items.find((p) => p.key?.value === key) ?? null;
 const resolve = (doc, node) => (YAML.isAlias(node) ? node.resolve(doc) : node);
+
+// What the cards show: each true, false, or null where the file leaves it to Herdr's settings.
+function readCard(doc, pair, lineOf, warnings) {
+  const card = { vscode: null, error: null };
+  const map = resolve(doc, pair.value);
+  if (map === null || (YAML.isScalar(map) && map.value === null)) return card;
+  if (!YAML.isMap(map)) return { ...card, error: { line: lineOf(pair.key), message: 'card: needs settings under it, such as vscode: false' } };
+  for (const { key, value } of map.items) {
+    if (!CARD_KEYS.includes(key?.value)) { warnings.push({ line: lineOf(key), message: `${key?.value ?? key} isn't a setting of card (it has ${CARD_KEYS.join(', ')})` }); continue; }
+    const v = resolve(doc, value)?.value;
+    if (typeof v === 'boolean') card[key.value] = v;
+    else card.error ??= { line: lineOf(key), message: `card: ${key.value} is true or false` };
+  }
+  return card;
+}
 
 function readRun(doc, pair, lineOf, warnings) {
   const run = { on: true, command: null, links: [], error: null };
@@ -176,9 +197,10 @@ function checked(before, after, change) {
   const want = structuredClone(was);
   change(want);
   const { doc } = open(after);
-  if (doc.errors.length || !isDeepStrictEqual(doc.toJS(), want)) throw new Error(BY_HAND);
+  if (doc.errors.length || !isDeepStrictEqual(doc.toJS() ?? {}, want)) throw new Error(BY_HAND);
   const now = parse(after);
-  if (now.error || now.run?.error) throw new Error((now.error ?? now.run.error).message);
+  const problem = now.error ?? now.run?.error ?? now.card?.error;
+  if (problem) throw new Error(problem.message);
   return after;
 }
 
@@ -189,7 +211,7 @@ function refuseBroken(text) {
 
 /** Turns a section on or off; its other settings stay. */
 export function setEnabled(text, section, on) {
-  if (!SECTIONS.includes(section)) throw new Error(`No section called ${section}`);
+  if (section !== 'run') throw new Error(`No section called ${section}`);
   refuseBroken(text);
   if (!parse(text)[section]) throw new Error(`${FILE_NAME} has no ${section} section yet`);
   return checked(text, put(text, [section], 'enabled', on, { first: true }), (v) => { v[section].enabled = on; });
@@ -232,4 +254,24 @@ export function setRun(text, { command = '', links = [] }) {
     // A command only spaced differently was left alone.
     Object.assign(v.run, run, cmd && String(was.command ?? '').trim() === cmd ? { command: was.command } : {});
   });
+}
+
+/** Sets what the cards show: true, false, or null to leave it to Herdr's settings again. */
+export function setCard(text, key, value) {
+  if (!CARD_KEYS.includes(key) || ![true, false, null].includes(value)) throw new Error(`A card has ${CARD_KEYS.join(', ')}: on, off or default`);
+  refuseBroken(text);
+  const { doc } = open(text);
+  const pair = YAML.isMap(doc.contents) ? pairOf(doc.contents, 'card') : null;
+  const was = pair ? pair.value?.toJS?.(doc) ?? null : null;
+  if (value === null) {
+    if (!was || !(key in was)) return text;
+    if (Object.keys(was).length > 1) return checked(text, drop(text, ['card'], key), (v) => { delete v.card[key]; });
+    // The section goes with its last setting, and so does the comment Kanbarn gave it.
+    const out = drop(text, [], 'card').replace(CARD_NOTE.replaceAll('\n', eolOf(text)), '');
+    return checked(text, out, (v) => { delete v.card; });
+  }
+  if (was) return checked(text, put(text, ['card'], key, value), (v) => { v.card[key] = value; });
+  if (pair) throw new Error(BY_HAND);
+  const section = `${CARD_NOTE}${scalar({ card: { [key]: value } })}\n`;
+  return checked(text, text.trim() ? insertLines(text, text.length, section) : HEADER + section, (v) => { v.card = { [key]: value }; });
 }
