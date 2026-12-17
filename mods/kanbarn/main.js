@@ -10,7 +10,7 @@ import {
 import { ensureServer, isSandbox, kanbarn, openPage, openReview, openUrl, prOf } from "./local.js";
 import { cardLine, followRoutines, initRoutinesDialog, initSchedule, refreshRoutines, routinesDialog, routinesOf, scheduleFields } from "./routines.js";
 import { followHealth, healthChip, healthDialog } from "./doctor.js";
-import { confirmDialog, doProjectWork, endNote, followProjects, hasProject, initProject, menuActions, openProject, projectActions, projectDialog, projectLine, showsButton, stopWithLast } from "./project.js";
+import { confirmDialog, dialogCard, doProjectWork, endNote, followProjects, hasProject, initProject, menuActions, openProject, projectActions, projectDialog, projectLine, showsButton, stopWithLast } from "./project.js";
 import { NAMES, initSignins, read as readSignins, ready, signinsPanel } from "./signins.js";
 import { parseRepo, looksLikeUrl, repoName, cachedRepos, loadRepos, matchRepos, checkRepoFolder, cloneInto } from "./repos.js";
 
@@ -57,6 +57,8 @@ const DEFAULT_LANES = [
 const PR_TTL_MS = 60_000;
 const PR_MAX = 200;
 const TICK_MS = 5000;
+const FOLDERS = "kanbarn.folders"; // terminal -> {from, cwd, branch}: where a Claude that left its first folder is now
+const FOLDERS_MS = 10_000;
 const PR_COLORS = { OPEN: "#53cf91", DRAFT: "#8a898e", MERGED: "#a690e8", CLOSED: "#e0707f" };
 
 const findNode = (node, id) => (node?.id === id ? node : (node?.children ?? []).reduce((f, c) => f ?? findNode(c, id), null));
@@ -88,7 +90,8 @@ async function question(address) {
   return !q ? "" : q.length > 140 ? `${q.slice(0, 139)}…` : q;
 }
 
-// Every tab with a terminal is a session card. Its folder and branch are its lead pane's: the agent's, else the first.
+// Every tab with a terminal is a session card. Its folder and branch are its lead pane's (the agent's, else the first),
+// or where Claude has gone from there: its own process never leaves the folder it was started in.
 function sessions() {
   const byTab = new Map();
   for (const p of panes()) {
@@ -98,6 +101,7 @@ function sessions() {
   }
   const agentOf = new Map();
   for (const a of agents()) if (!agentOf.has(a.tab)) agentOf.set(a.tab, a);
+  const moved = shared(FOLDERS) ?? {};
   const out = [];
   for (const s of spaces()) {
     for (const t of s.tabs) {
@@ -105,10 +109,11 @@ function sessions() {
       if (!ps) continue;
       const a = agentOf.get(t.id) ?? null;
       const lead = (a && ps.find((p) => p.terminal === a.address)) ?? ps[0];
+      const now = a && lead.terminal === a.address && moved[a.address]?.from === lead.cwd ? moved[a.address] : lead;
       out.push({
         id: t.id, tab: t, space: s, agent: a, pane: lead, status: t.status,
         name: t.named ? t.name : s.tabs.length > 1 ? `${s.name} · ${t.name}` : s.name,
-        cwd: lead.cwd, branch: lead.branch, program: a?.program ?? lead.program,
+        cwd: now.cwd, branch: now.branch, started: lead.cwd, program: a?.program ?? lead.program,
       });
     }
   }
@@ -307,7 +312,7 @@ export default class Kanbarn extends View {
     else if (this.part === "signins") { this.handle = cx.focus_handle(); initSignins(this, cx, () => true); }
     else if (this.part === "routines") initRoutinesDialog(this, cx, sessions);
     else if (this.part === "health") { this.handle = cx.focus_handle(); followHealth(this, cx, { every: 0, soon: 0 }); }
-    else if (this.part === "project-run") { this.handle = cx.focus_handle(); followProjects(this, cx, sessions, { one: () => sessions().find((x) => x.id === props()?.tab) }); }
+    else if (this.part === "project-run") { this.handle = cx.focus_handle(); followProjects(this, cx, sessions, { one: () => dialogCard(sessions) }); }
     else if (this.part === "project") initProject(this, cx, sessions, { beside, agents: knownAgents });
     else cx.timer.every(30_000, (cx) => { this.now = Date.now(); cx.notify(); });
   }
@@ -365,6 +370,8 @@ export default class Kanbarn extends View {
     // The layout remembers a shown side panel across reloads; nothing is open yet, so match it.
     if (sideOpen() && !shared(OPEN)) run("layout.hide", { id: "side" });
     cx.timer.every(TICK_MS, (cx) => this.tick(cx));
+    cx.timer.every(FOLDERS_MS, (cx) => this.readFolders(cx));
+    this.readFolders(cx);
     cx.timer.every(30_000, (cx) => { this.now = Date.now(); cx.notify(); });
     this.tick(cx);
   }
@@ -421,6 +428,21 @@ export default class Kanbarn extends View {
       if (Date.now() - Date.parse(sb.createdAt) < SANDBOX_GRACE_MS) continue;
       try { await kanbarn(["sandbox", "rm", sb.id]); } catch (e) { report("Couldn't remove a sandbox")(e); }
     }
+  }
+
+  // Where each Claude on this computer is now. If it can't be read, the cards keep what they had.
+  readFolders(cx) {
+    if (this.foldersReading) return;
+    const local = new Set(spaces().filter((s) => !s.machine).map((s) => s.id));
+    const list = agents().filter((a) => a.app === "claude-code" && local.has(a.space)).map((a) => a.address);
+    this.foldersReading = true;
+    cx.spawn(async (cx) => {
+      try {
+        const next = list.length ? JSON.parse(await kanbarn(["folders", ...list, "--json"], 30_000)) : {};
+        if (JSON.stringify(next) !== JSON.stringify(shared(FOLDERS) ?? {})) { setShared(FOLDERS, next); this.reloadProjects(cx); cx.notify(); }
+      } catch { /* as it was */ }
+      this.foldersReading = false;
+    });
   }
 
   // Each folder's GitHub repo, from its origin remote, so a card can link to it.
@@ -708,7 +730,7 @@ export default class Kanbarn extends View {
         .child(this.glyph(s))
         .when(Boolean(s.space.machine), (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.raised).text_size(10.5).text_color(t.accent).child(isSandbox(s.space.machine) ? "⬢ sandbox" : `⬢ ${s.space.machine}`)))
         .child(div().id(`path-${s.id}`).min_w(0).truncate().font_family("JetBrains Mono").text_size(11).text_color(t.dim)
-          .when(!s.space.machine, (el) => el.cursor_pointer().hover((st) => st.text_color(t.foreground)).tooltip(window()?.platform === "macos" ? "Show in Finder" : "Open the folder")
+          .when(!s.space.machine, (el) => el.cursor_pointer().hover((st) => st.text_color(t.foreground)).tooltip(`${window()?.platform === "macos" ? "Show in Finder" : "Open the folder"}${s.cwd !== s.started ? ` · started in ${tildify(s.started)}` : ""}`)
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .on_click((_e, cx) => { cx.stop_propagation(); reveal(s.cwd); }))
           .child(tildify(s.cwd)))))
