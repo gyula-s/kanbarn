@@ -43,16 +43,18 @@ function logOf(id, started) {
   return fs.readdirSync(root).map((d) => path.join(root, d, `${id}.jsonl`)).find((f) => fs.existsSync(f)) ?? null;
 }
 
+const terminal = async (address) => JSON.parse(await run('hc', ['get', address, '--json']));
+
 /** A terminal, as hc tells it, and the log of the Claude in it (null: none found). */
-export async function sessionOf(address) {
-  const t = JSON.parse(await run('hc', ['get', address, '--json']));
+export async function sessionOf(address, asked = terminal(address)) {
+  const t = await asked;
   const pid = Number(t.foreground?.pid ?? t.pid);
   const s = JSON.parse(fs.readFileSync(path.join(configDir(), 'sessions', `${pid}.json`), 'utf8'));
-  return { t, log: logOf(s.sessionId, s.cwd) };
+  return { t, log: logOf(s.sessionId, s.cwd), status: s.status ?? null };
 }
 
-async function folderOf(address) {
-  const { t, log } = await sessionOf(address);
+async function folderOf(address, session = sessionOf(address)) {
+  const { t, log } = await session;
   const cwd = log && lastFolder(log);
   if (!cwd || !path.isAbsolute(cwd) || cwd === t.cwd || !fs.statSync(cwd).isDirectory()) return null;
   return { from: t.cwd, cwd, branch: (await run('git', ['-C', cwd, 'symbolic-ref', '--short', '-q', 'HEAD']))?.trim() || null };
@@ -62,4 +64,23 @@ async function folderOf(address) {
 export async function folders(addresses) {
   const found = await Promise.all(addresses.map(async (a) => [a, await folderOf(a).catch(() => null)])); // not known: the card shows where it started
   return Object.fromEntries(found.filter(([, f]) => f));
+}
+
+/**
+ * What the board asks about every agent: `folders`, as above, and `notes`: terminal -> {msg: what it said last of its
+ * work, which hc knows for any agent that tells it, shell: whether a command it started still runs, which only Claude's
+ * own list of sessions says}. That list is this computer's: a process id on another machine ("machine/t1") isn't in it.
+ */
+export async function agents(addresses) {
+  const out = { folders: {}, notes: {} };
+  await Promise.all(addresses.map(async (a) => {
+    const asked = terminal(a);
+    const session = a.includes('/') ? Promise.reject(new Error('on another machine')) : sessionOf(a, asked);
+    const [t, got, folder] = await Promise.all([asked.catch(() => null), session.catch(() => null), folderOf(a, session).catch(() => null)]);
+    if (folder) out.folders[a] = folder;
+    const msg = typeof t?.status?.msg === 'string' ? t.status.msg.trim().slice(0, 200) : '';
+    const shell = got?.status === 'shell';
+    if (msg || shell) out.notes[a] = { msg: msg || null, shell };
+  }));
+  return out;
 }

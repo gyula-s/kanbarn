@@ -25,19 +25,25 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   (22px): its name in 13px semibold, a count pill (`raised`, 11px `muted`), "new sessions" in 10.5px `dim` on the
   lane new sessions start in, and a **⋯** at the right. After the last lane, a 180px column with "+ Add lane" in
   12.5px `muted`.
-- **Cards** (`surface`, 1px `border`, 8px radius, 11×9 padding, 8px apart; `raised` when blocked; `accent` border
-  when it's the open one):
-  1. An 8px status dot, the name (13.5px semibold, truncated) and a **⋯**.
-  2. The activity line, 12px: "Needs you · <question>" in `blocked`; a spinner and "Working · 12m" in `muted`;
-     "Finished" in `done`; "No agent · shell open" in `dim` for a tab without an agent. Idle shows nothing.
-  3. The branch in 11px JetBrains Mono `muted` ("⎇ feat/x").
-  4. The program's glyph (14px), a "⬢ machine" chip in `accent` when the tab's space is on another machine, and the
-     folder in 11px mono `dim`, with the home folder as `~`; clicking it shows the folder in Finder (or opens it).
-  5. Buttons, 22px tall, 1px `input` border on `raised`, 11.5px, wrapping: the PR ("● #159 open ↗", the dot open
-     `#53cf91`, draft `#8a898e`, merged `#a690e8`, closed `#e0707f`; not looked up on main/master), "GitHub ↗"
-     (the branch's page on GitHub, from the folder's `origin` remote) and "VS Code" (this machine only). With a PR,
-     "Review" opens it in Kanbarn's reviewer. Each is hidden by the project's `card: github|pr|review|vscode`, or else by
-     its *… button on cards* option; the card's ⋯ menu always has them. A sandbox's chip reads "⬢ sandbox".
+- **Cards** (`surface`, 1px `border`, 10px radius, 12×10 padding, 7px between lines, 8px apart; a `blocked` border at
+  60% when blocked; `accent` border when it's the open one):
+  1. The program's glyph (14px), the name (13.5px semibold, truncated), how long it's been in its state (11px `dim`,
+     `blocked` when it needs you) and a **⋯**.
+  2. Pills, 19px tall, 11px: the state, "Needs you" in `blocked`, a spinner and "Working" in `working`, "Your turn" in
+     `done`, or "Shell" in `dim` for a tab without an agent. "Needs you" and a "Your turn" not looked at yet are filled
+     with `background` text; the rest are the color on a 14% tint of it. Beside it the PR, "#159 open", on an 11% tint of
+     its state's color (open `#53cf91`, draft `#8a898e`, merged `#a690e8`, closed `#e0707f`; on a light `surface`
+     `#1a7f37`, `#59636e`, `#8250df`, `#cf222e`; not looked up on main/master); clicking it opens the PR.
+  3. Words, 12px, the whole text in the tooltip: the question in `foreground`, up to three lines; "Quiet for 6m, waiting
+     for Bash" in `blocked`; or, once the agent has stopped, what it said last in `muted`, up to two lines, and "A command
+     it started still runs" in `dim`. Compact cards leave out those last two, and 4 and 5.
+  4. One line: a "⬢ machine" chip in `accent` on `raised` when the tab's space is on another machine ("⬢ sandbox" for a
+     sandbox), the folder's name in 11px JetBrains Mono `muted` (its whole path in the tooltip; clicking it shows the
+     folder in Finder, or opens it) and the branch in `dim` ("⎇ feat/x").
+  5. Under a 1px `border` line, buttons: 22px tall, 11.5px `muted` text, no border, `raised` on hover, always visible,
+     wrapping. With a PR, "Review" opens it in Kanbarn's reviewer; "GitHub ↗" (the branch's page on GitHub, from the
+     folder's `origin` remote) and "VS Code" (this machine only). These and the PR are each hidden by the project's
+     `card: github|pr|review|vscode`, or else by its *… button on cards* option; the card's ⋯ menu always has them.
 - **Side panel** (hidden until a card opens; 900px, 420–1600, `background`): a 44px header with the session's name,
   its folder, "Keeps running when closed", **⚙ Project**, **Open in VS Code**, **Full screen** (hides the board and gives the panel
   its width; **Exit full screen** puts the dragged width back) and **✕**; below it the tab's panes with 6px gaps,
@@ -47,16 +53,17 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 - **A card's project buttons**, after VS Code, from its repo's `.kanbarn.yml`: "▶ Start" (or a `working` dot and "Stop",
   or "Starting…"), "Server failed (1)" in `ansi1` after a crash, then up to three links ("Web ↗", `dim` while they can't
   open) and "+N". Then up to three of its commands and "+N": a mono mark (">_" `muted`, "●" `working`, "✓" `done`, "✗" `ansi1`), the
-  name, and how long it has run ("12m") or "failed". A mistake in the file is an 11px `ansi1` line under the activity line, with its line number.
-- **A card's routine**: under the activity line, 11px, truncated: "⏱ <name> · next <when>" in `muted` ("14:00",
+  name, and how long it has run ("12m") or "failed". A mistake in the file is an 11px `ansi1` line under the card's words, with its line number.
+- **A card's routine**: under the card's words, 11px, truncated: "⏱ <name> · next <when>" in `muted` ("14:00",
   "tomorrow 07:00", "Mon 07:00"), "Routine waiting · <why>" in `blocked`, "Routine paused · <name>", or in `ansi1`
   "Routine broken" or when its last run failed; "+N" when the card has more than one. The tooltip has its schedule
   in words and its last run.
 
 ## How it behaves
 
-- **Status**: working shows a green spinner and how long; blocked pulses its dot (opacity 0.35↔1 over 1.2s) and
-  reads the question from the agent's screen; done is a `done` dot and "Finished"; idle is an `idle` dot.
+- **Status**: working shows a spinner and how long; blocked reads the question from the agent's screen; done and idle are
+  both "Your turn", filled until looked at and tinted after, until the agent works again. With *Your turn* hidden, done
+  is "Finished" and idle has no pill.
 - **Folder**: a card shows where its Claude is now, with that folder's branch and buttons; the tooltip has where it was
   started. Codex, sandboxes and other programs show the terminal's own folder. An open dialog stays on the folder it was opened for.
 - **Open and close**: clicking a card selects its space and tab, shows the side panel and focuses its lead pane (the
@@ -146,7 +153,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   checkout) beside them.
 - **Server** `server/` (Node, Express): the reviewer pages and API behind a cookie, `/broker/*` behind per-sandbox
   keys, `/api/health`, the routines' scheduler (a pass every 20s), and the `kanbarn` command (`serve`, `url`,
-  `usage`, `status`, `login`, `signin(s)`, `sandbox create|ls|router|rm`, `folders <terminal>...`, `doctor [--quick]`, `fix update|install|server|status`,
+  `usage`, `status`, `login`, `signin(s)`, `sandbox create|ls|router|rm`, `agents|folders <terminal>...`, `doctor [--quick]`, `fix update|install|server|status`,
   `routines ls|add|edit|rm|run|when`, `project show|cards|look|start|stop|output|turn|set-run|set-card|run|halt|watched|set-action|rm-action`). `project-file.js` reads and
   edits `.kanbarn.yml` (the `yaml` package gives positions; edits replace only that text), and `project.js` keeps the
   allowed commands and runs dev servers as `hc` terminals named `kbdev-<hash of machine and root>`, and the other commands as `kbact-<hash of machine, root and name>`. In `~/.kanbarn`, `approvals/` has a file for each allowed
@@ -155,7 +162,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 - **State** in `shared()`: `kanbarn.lanes` `[{id, name}]`, `kanbarn.newLane`, `kanbarn.cards` (tab → lane),
   `kanbarn.order` (tab ids top to bottom), `kanbarn.open`, `kanbarn.editLane`,
   `kanbarn.lastFolder`, `kanbarn.full` (`{px}` while full screen), `kanbarn.repos` (`{at, login, list}`, 10 minutes),
-  `kanbarn.routines` (the routine list the board reads), `kanbarn.health` (`{checks, at}`), `kanbarn.projects` (`"machine|folder"` → what `project cards` said), `kanbarn.projectWork` (what cards and dialogs ask for: the title bar does it, one thing at a time in each checkout), `kanbarn.projectBusy` (`"machine|root"` → what's under way there), `kanbarn.projectHeard` (job → its error or null, until its dialog has read it), `kanbarn.projectDone` (a count of jobs done; a read that began before the last one is dropped), `kanbarn.projectWatched` (terminal → `{name, project}` of each command whose end the title bar has still to tell), `kanbarn.folders` (terminal → `{from, cwd, branch}` of each Claude that left the folder it was started in), `kanbarn.projectOpened` (`{cwd, machine}` a project dialog was opened for last), `kanbarn.fix` (`{state, what, names, error}`).
+  `kanbarn.notes` (terminal → `{msg, shell}`, what `kanbarn agents` said), `kanbarn.routines` (the routine list the board reads), `kanbarn.health` (`{checks, at}`), `kanbarn.projects` (`"machine|folder"` → what `project cards` said), `kanbarn.projectWork` (what cards and dialogs ask for: the title bar does it, one thing at a time in each checkout), `kanbarn.projectBusy` (`"machine|root"` → what's under way there), `kanbarn.projectHeard` (job → its error or null, until its dialog has read it), `kanbarn.projectDone` (a count of jobs done; a read that began before the last one is dropped), `kanbarn.projectWatched` (terminal → `{name, project}` of each command whose end the title bar has still to tell), `kanbarn.folders` (terminal → `{from, cwd, branch}` of each Claude that left the folder it was started in), `kanbarn.projectOpened` (`{cwd, machine}` a project dialog was opened for last), `kanbarn.fix` (`{state, what, names, error}`).
 - **herdr**: `spaces`, `agents`, `panes`, `layout`, `layoutOptions`, `theme`, `shared`/`setShared`, `run`
   (`space.select`, `tab.select`, `layout.show`/`hide`, `pane.focus`, `tab.close`, `space.close`),
   `openOverlay`/`closeOverlay`, `exec`, `knownAgents`, `pickFolder`, `setAgentOrder`, `notify`,
@@ -164,7 +171,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   user/repos` (paginated), `gh repo view`, `gh repo clone`, `git rev-parse`/`remote get-url`, `ls -A` (`dir /b` on
   Windows), `hc read <terminal>` for blocked agents, `node server/bin/kanbarn.js usage --json` every minute (it reads the endpoints at most every 5 minutes, 10 after a 429, keeping the answer in `~/.kanbarn/usage.json`),
   `hc machine ls` and `kanbarn sandbox ls` every minute, `kanbarn routines --json` every 30s from the board (every 2
-  minutes while there are none), `kanbarn folders` every 10s (`hc get` per Claude, then the last `cwd` in its session's log under `~/.claude`), `kanbarn project cards` every 10s (for its own card, and `project look`, every 3s while Project settings is open), which run `hc ls --all --json`, `hc run|read|kill|rm` for dev servers and commands (`hc keys <t> ctrl+c` to stop a command, `hc get` for when it ended; `kanbarn project watched` every 5s while one runs), and `git config --get remote.origin.url` and `git cat-file` (with fetching off) in the checkout, `code` (then `open -t`, `xdg-open` or `explorer`) for Open file, `kanbarn doctor --json` 4s after the title bar opens and then `--quick` every 10
+  minutes while there are none), `kanbarn agents` every 10s (`hc get` per agent for what it said last; for a Claude on this computer also the last `cwd` in its session's log and its `status` under `~/.claude`), `kanbarn project cards` every 10s (for its own card, and `project look`, every 3s while Project settings is open), which run `hc ls --all --json`, `hc run|read|kill|rm` for dev servers and commands (`hc keys <t> ctrl+c` to stop a command, `hc get` for when it ended; `kanbarn project watched` every 5s while one runs), and `git config --get remote.origin.url` and `git cat-file` (with fetching off) in the checkout, `code` (then `open -t`, `xdg-open` or `explorer`) for Open file, `kanbarn doctor --json` 4s after the title bar opens and then `--quick` every 10
   minutes (in full every hour), `git fetch origin main` in Kanbarn's checkout with each full check, `kanbarn fix status` every second while a fix runs, `kanbarn routines when` as a schedule is typed, `herdr-app do space.new|tab.new`, `git remote get-url origin` per folder (every 5 minutes; 200 kept), `code -n`, `open`/`xdg-open`/`rundll32 url.dll`
   for links and `open`/`xdg-open`/`explorer` for folders.
 
@@ -193,7 +200,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 ## Done when
 
 - Every tab with a terminal shows as a card in a lane; a new tab lands in the "new sessions" lane.
-- A blocked agent's card pulses and shows its question; a working one counts up its time.
+- A blocked agent's card has a red border and shows its question; a working one counts up its time.
 - Clicking a card shows its terminal beside the board with the keyboard in it; Esc hides it and the agent keeps going.
 - Dragging a card to another lane, and within one, keeps its place after Herdr restarts.
 - Adding, renaming, reordering and deleting lanes works, and a deleted lane's cards move to its neighbour.
