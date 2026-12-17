@@ -30,6 +30,8 @@ if (cmd === 'run') {
   console.log(JSON.stringify(t));
 }
 if (cmd === 'kill') save(list.map((t) => (t.address === a[0] ? { ...t, state: 'finished', reason: 'killed' } : t)));
+if (cmd === 'keys') { if (mode === 'no keys') process.exit(1); save(list.map((t) => (t.address === a[0] ? { ...t, keys: [...(t.keys ?? []), ...a.slice(1)] } : t))); }
+if (cmd === 'get') console.log(JSON.stringify({ ...list.find((t) => t.address === a[0]), finished_ms: 1234 }));
 if (cmd === 'rm') save(list.filter((t) => t.address !== a[0]));
 `, { mode: 0o755 });
 
@@ -38,7 +40,7 @@ fs.writeFileSync(path.join(TMP, 'bin', 'docker'), `#!/bin/sh\n[ "$1" = run ] && 
 const P = await import('../lib/project.js');
 test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
 const HOME = path.join(TMP, 'home');
-test.beforeEach(() => { for (const f of [HC, `${HC}.mode`, ...['approvals', 'servers', 'sandboxes.json', 'sandbox-folders'].map((n) => path.join(HOME, n))]) fs.rmSync(f, { recursive: true, force: true }); });
+test.beforeEach(() => { for (const f of [HC, `${HC}.mode`, ...['approvals', 'servers', 'actions', 'sandboxes.json', 'sandbox-folders'].map((n) => path.join(HOME, n))]) fs.rmSync(f, { recursive: true, force: true }); });
 
 const running = () => (fs.existsSync(HC) ? JSON.parse(fs.readFileSync(HC, 'utf8')) : []).filter((t) => t.state === 'live');
 let n = 0;
@@ -308,7 +310,7 @@ test("whether the file is committed is asked without running anything the repo's
   fs.writeFileSync(bad, `#!/bin/sh\ntouch '${mark}'\ncat\n`, { mode: 0o755 });
   for (const [k, v] of [['core.fsmonitor', bad], ['filter.e.clean', bad], ['filter.e.smudge', bad], ['core.sshCommand', bad]]) execFileSync('git', ['-C', dir, 'config', k, v]);
   fs.writeFileSync(path.join(dir, '.git', 'info', 'attributes'), '* filter=e\n');
-  assert.deepEqual(await P.look(dir, null), { output: [], changed: false });
+  assert.deepEqual(await P.look(dir, null), { output: [], outputs: {}, changed: false });
   fs.writeFileSync(path.join(dir, '.kanbarn.yml'), DEV.replaceAll('\n', '\r\n'));
   assert.equal((await P.look(dir, null)).changed, false);
   fs.appendFileSync(path.join(dir, '.kanbarn.yml'), '# more\n');
@@ -598,4 +600,140 @@ test("folders noted by an earlier Kanbarn count, and only those; links that go r
   assert.equal((await one(round)).scope ?? round, round);
   fs.writeFileSync(HC, JSON.stringify([{ address: 't1', name: 'kbdev-../x', cwd: good, state: 'live' }]));
   assert.equal((await one(had)).run.elsewhere, null);
+});
+
+// ---- the other commands ---------------------------------------------------------------------------------------
+
+const ACTS = `actions:
+  Release:
+    command: npm run release
+    confirm: Uploads it
+    sandbox: false
+  Run tests:
+    command: npm test
+`;
+const act = async (dir, name, machine) => (await one(dir, machine)).actions.list.find((a) => a.name === name);
+const endWith = (more) => fs.writeFileSync(HC, JSON.stringify(JSON.parse(fs.readFileSync(HC, 'utf8')).map((t) => (t.name.startsWith('kbact-') ? { ...t, state: 'finished', ...more } : t))));
+
+test('a command runs only once allowed and confirmed, and not changed since', async () => {
+  const dir = checkout(ACTS);
+  const a = await act(dir, 'Release');
+  assert.deepEqual([a.state, a.approved, a.confirm], ['idle', false, 'Uploads it']);
+  await assert.rejects(P.runAction(dir, null, 'Release', { confirmed: true }), /Allow this command/);
+  await assert.rejects(P.runAction(dir, null, 'Release', { allow: a.approval }), /Confirm it first: Uploads it/);
+  assert.equal((await act(dir, 'Release')).approved, false); // a refused one allows nothing
+  fs.writeFileSync(path.join(dir, '.kanbarn.yml'), ACTS.replace('npm run release', 'rm -rf x'));
+  await assert.rejects(P.runAction(dir, null, 'Release', { allow: a.approval, confirmed: true }), /changed/);
+  fs.writeFileSync(path.join(dir, '.kanbarn.yml'), ACTS);
+  assert.equal(running().length, 0);
+  await P.runAction(dir, null, 'Release', { allow: a.approval, confirmed: true });
+  assert.deepEqual([running()[0].cwd, running()[0].argv.at(-1)], [dir, 'npm run release']);
+  for (const f of ['--bg', '--outlive-parent', '--no-notify']) assert.ok(running()[0].flags.includes(f), f);
+  assert.equal((await act(dir, 'Run tests')).approved, false);
+  await assert.rejects(P.runAction(dir, null, 'Nope'), /no command called Nope/);
+});
+
+test('a command runs beside the dev server and others, but never twice', async () => {
+  const dir = checkout(DEV + ACTS, 'git@github.com:me/beside.git');
+  const other = checkout(DEV + ACTS, 'git@github.com:me/beside.git');
+  await P.start(dir, null, { allow: (await one(dir)).run.approval });
+  const tests = await act(dir, 'Run tests');
+  const { watch } = await P.runAction(dir, null, 'Run tests', { allow: tests.approval });
+  await assert.rejects(P.runAction(dir, null, 'Run tests'), /already running/);
+  assert.equal(running().length, 2);
+  assert.equal((await one(dir)).server.state, 'running');
+  // Another checkout has its own, and what runs in this one doesn't count as its dev server.
+  assert.equal((await act(other, 'Run tests')).state, 'idle');
+  await P.stop(dir, null);
+  assert.equal((await one(other)).run.elsewhere, null);
+  await P.runAction(other, null, 'Run tests');
+  assert.equal(running().length, 2);
+  assert.deepEqual(await P.watched([watch, 'kbdev-0000000000000000', 'x']), { [watch]: { state: 'running', exit: null } });
+});
+
+test('how a command ended shows until it runs again', async () => {
+  const dir = checkout(ACTS);
+  const { watch } = await P.runAction(dir, null, 'Run tests', { allow: (await act(dir, 'Run tests')).approval });
+  endWith({ reason: 'exited', exit_code: 3 });
+  const a = await act(dir, 'Run tests');
+  assert.deepEqual([a.state, a.exit], ['failed', 3]);
+  assert.deepEqual((await P.watched([watch]))[watch], { state: 'failed', exit: 3 });
+  assert.deepEqual((await P.look(dir, null)).outputs, { 'Run tests': { lines: ['one', 'two'], ended: 1234 } });
+  endWith({ reason: 'exited', exit_code: 0 });
+  assert.equal((await act(dir, 'Run tests')).state, 'done');
+  endWith({ reason: 'signal', exit_code: undefined, signal: 9 });
+  assert.equal((await act(dir, 'Run tests')).state, 'failed');
+  await P.runAction(dir, null, 'Run tests');
+  assert.deepEqual([(await act(dir, 'Run tests')).state, running().length], ['running', 1]);
+  fs.rmSync(HC);
+  assert.deepEqual((await P.watched([watch]))[watch], { state: 'gone' });
+});
+
+test('stopping a command is one Ctrl+C, and killing it is only for when asked', async () => {
+  const dir = checkout(ACTS);
+  await P.runAction(dir, null, 'Run tests', { allow: (await act(dir, 'Run tests')).approval });
+  fs.writeFileSync(`${HC}.mode`, 'no keys');
+  await assert.rejects(P.stopAction(dir, null, 'Run tests'), /Couldn't stop it/);
+  fs.rmSync(`${HC}.mode`);
+  assert.equal((await act(dir, 'Run tests')).state, 'running');
+  await P.stopAction(dir, null, 'Run tests');
+  await P.stopAction(dir, null, 'Run tests');
+  assert.deepEqual([running()[0].keys, (await act(dir, 'Run tests')).state], [['ctrl+c'], 'stopping']);
+  await assert.rejects(P.runAction(dir, null, 'Run tests'), /already running/);
+  endWith({ reason: 'exited', exit_code: 1 }); // it cleaned up and said 1
+  assert.equal((await act(dir, 'Run tests')).state, 'stopped');
+  await P.runAction(dir, null, 'Run tests');
+  assert.equal((await act(dir, 'Run tests')).state, 'running');
+  await P.stopAction(dir, null, 'Run tests', { force: true });
+  assert.deepEqual([running().length, (await act(dir, 'Run tests')).state], [0, 'stopped']);
+});
+
+test('a command that runs stays stoppable when the file no longer has it, or went bad', async () => {
+  const dir = checkout(ACTS);
+  await P.runAction(dir, null, 'Run tests', { allow: (await act(dir, 'Run tests')).approval });
+  for (const yml of ['card:\n  pr: true\n', 'actions: [', 'actions: 1\n', null]) {
+    if (yml) fs.writeFileSync(path.join(dir, '.kanbarn.yml'), yml); else fs.rmSync(path.join(dir, '.kanbarn.yml'));
+    const a = await act(dir, 'Run tests');
+    assert.deepEqual([a.gone, a.state, a.command], [true, 'running', 'npm test'], yml);
+  }
+  await assert.rejects(P.runAction(dir, null, 'Run tests'), /no command called/);
+  await P.stopAction(dir, null, 'Run tests', { force: true });
+  assert.equal((await one(dir)).actions, null);
+});
+
+test("a command that's only for this computer isn't run in a sandbox, and others run inside", async () => {
+  const dir = checkout(ACTS);
+  const m = sandbox(dir);
+  const release = await act(dir, 'Release', m);
+  assert.equal(release.here, false);
+  await assert.rejects(P.runAction(dir, m, 'Release', { allow: release.approval, confirmed: true }), /only runs on this computer/);
+  await P.runAction(dir, m, 'Run tests', { allow: (await act(dir, 'Run tests', m)).approval });
+  const [t] = running();
+  assert.deepEqual([t.flags[t.flags.indexOf('--on') + 1], t.argv], [m, ['bash', '-lc', 'npm test']]);
+  assert.deepEqual([(await act(dir, 'Run tests')).approved, (await act(dir, 'Run tests')).state], [false, 'idle']);
+  fs.writeFileSync(`${HC}.mode`, `away ${m}`);
+  assert.equal((await act(dir, 'Run tests', m)).state, 'unknown');
+  assert.deepEqual(Object.values(await P.watched([t.name])), [{ state: 'unknown' }]);
+  await assert.rejects(P.stopAction(dir, m, 'Run tests'), /Couldn't reach/);
+});
+
+test('a command is saved from the form unless the file changed meanwhile', async () => {
+  const dir = checkout(ACTS);
+  const was = { name: 'Run tests', command: 'npm test', confirm: null, sandbox: true };
+  P.saveAction(dir, null, { was, ...was, command: 'npm t' });
+  assert.equal((await act(dir, 'Run tests')).command, 'npm t');
+  assert.throws(() => P.saveAction(dir, null, { was, ...was, command: 'npm run t' }), /has changed since/);
+  P.saveAction(dir, null, { name: 'Lint', command: 'npm run lint' });
+  P.dropAction(dir, null, 'Run tests');
+  assert.deepEqual((await one(dir)).actions.list.map((a) => a.name), ['Release', 'Lint']);
+});
+
+test('what it says to run a command with works as it is', async () => {
+  const dir = checkout(ACTS);
+  const cli = (...a) => execFileSync(process.execPath, [path.join(import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname), '../bin/kanbarn.js'), 'project', ...a], { encoding: 'utf8', env: process.env });
+  const line = cli('show', '--dir', dir).split('\n').find((l) => l.includes('project run Release'));
+  execFileSync('sh', ['-c', line.replace(/.*: kanbarn/, `"${process.execPath}" "${path.resolve('bin/kanbarn.js')}"`)], { env: process.env });
+  assert.equal((await act(dir, 'Release')).state, 'running');
+  assert.match(cli('halt', 'Release', '--dir', dir), /cleaning up/);
+  assert.match(cli('output', 'Release', '--dir', dir), /one\ntwo/);
 });

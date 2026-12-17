@@ -10,7 +10,7 @@ import {
 import { ensureServer, isSandbox, kanbarn, openPage, openReview, openUrl, prOf } from "./local.js";
 import { cardLine, followRoutines, initRoutinesDialog, initSchedule, refreshRoutines, routinesDialog, routinesOf, scheduleFields } from "./routines.js";
 import { followHealth, healthChip, healthDialog } from "./doctor.js";
-import { doProjectWork, followProjects, hasProject, initProject, openProject, projectActions, projectDialog, projectLine, stopWithLast, showsButton } from "./project.js";
+import { confirmDialog, doProjectWork, endNote, followProjects, hasProject, initProject, menuActions, openProject, projectActions, projectDialog, projectLine, showsButton, stopWithLast } from "./project.js";
 import { NAMES, initSignins, read as readSignins, ready, signinsPanel } from "./signins.js";
 import { parseRepo, looksLikeUrl, repoName, cachedRepos, loadRepos, matchRepos, checkRepoFolder, cloneInto } from "./repos.js";
 
@@ -301,12 +301,13 @@ export default class Kanbarn extends View {
     this.part = _props?.part ?? props()?.part;
     this.now = Date.now();
     if (this.part === "board") this.initBoard(cx);
-    else if (this.part === "menu" || this.part === "lane") { this.armed = false; if (this.part === "menu") followRoutines(this, cx); }
+    else if (this.part === "menu" || this.part === "lane") { this.armed = false; if (this.part === "menu") { followRoutines(this, cx); followProjects(this, cx, sessions, { one: () => sessions().find((x) => x.id === props()?.tab) }); } }
     else if (this.part === "new") this.initNew(cx);
     else if (this.part === "top") this.initTop(cx);
     else if (this.part === "signins") { this.handle = cx.focus_handle(); initSignins(this, cx, () => true); }
     else if (this.part === "routines") initRoutinesDialog(this, cx, sessions);
     else if (this.part === "health") { this.handle = cx.focus_handle(); followHealth(this, cx, { every: 0, soon: 0 }); }
+    else if (this.part === "project-run") { this.handle = cx.focus_handle(); followProjects(this, cx, sessions, { one: () => sessions().find((x) => x.id === props()?.tab) }); }
     else if (this.part === "project") initProject(this, cx, sessions, { beside, agents: knownAgents });
     else cx.timer.every(30_000, (cx) => { this.now = Date.now(); cx.notify(); });
   }
@@ -336,6 +337,7 @@ export default class Kanbarn extends View {
     if (this.part === "routines") return routinesDialog(this, this.ui());
     if (this.part === "health") return healthDialog(this, this.ui());
     if (this.part === "project") return projectDialog(this, this.ui());
+    if (this.part === "project-run") return confirmDialog(this, this.ui());
     if (this.part === "board") return this.board();
     if (this.part === "panel") return this.panel();
     if (this.part === "menu") return this.menu();
@@ -715,7 +717,7 @@ export default class Kanbarn extends View {
 
   openMenu(s) {
     const { pr, repo } = this.onGithub(s);
-    const items = 7 + lanes().length + (repo ? 1 : 0) + (pr ? 1 : 0) + (pr && prOf(pr.url) ? 1 : 0);
+    const items = 7 + lanes().length + (repo ? 1 : 0) + (pr ? 1 : 0) + (pr && prOf(pr.url) ? 1 : 0) + menuActions(this, s).length + (endNote(s, sessions) ? 1 : 0);
     openOverlay({ mod: MOD, kind: "popup", width: 230, height: items * 30 + 24, props: { part: "menu", tab: s.id, repo: repo ?? null, pr: pr && { number: pr.number, url: pr.url } } });
   }
 
@@ -732,6 +734,7 @@ export default class Kanbarn extends View {
       .on_click((_e, cx) => action(cx)).child(label);
     const sep = () => div().h(1).my(4).mx(6).bg(t.border);
     const current = laneOf(s);
+    const note = endNote(s, sessions);
     return v_flex().id("menu").w_full().p(6).bg(t.popover).text_color(t.foreground)
       .child(item("m-open", "Open", () => { done(); openSession(s); }))
       .child(item("m-rename", "Rename…", () => { done(); renameSession(s); }))
@@ -741,10 +744,11 @@ export default class Kanbarn extends View {
       .when(Boolean(p.pr && prOf(p.pr.url)), (el) => el.child(item("m-review", `Review PR #${p.pr?.number}`, () => { done(); openReview(prOf(p.pr.url)).catch(report("Couldn't open the reviewer")); })))
       .child(item("m-routine", routinesOf(this, s.id).length ? "Edit routine…" : "Add a routine…", () => { done(); openRoutines(s.id); }))
       .when(hasProject(s), (el) => el.child(item("m-project", "Project settings…", () => { done(); openProject(s); })))
+      .children(menuActions(this, s).map((a) => item(a.id, a.label, (cx) => { done(); a.run(cx); })))
       .child(sep())
       .children(lanes().filter((l) => l.id !== current).map((l) => item(`m-lane-${l.id}`, `Move to ${l.name}`, () => { done(); place(s.id, l.id); })))
       .child(sep())
-      .child(item("m-close", this.armed ? "Click again to end it" : "End session…", (cx) => {
+      .child(item("m-close", this.armed ? [note && `${note}.`, "Click again to end it"].filter(Boolean).join(" ") : "End session…", (cx) => {
         if (!this.armed) { this.armed = true; cx.notify(); return; }
         done();
         if (shared(OPEN) === s.id) closeSession();

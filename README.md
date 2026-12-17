@@ -41,7 +41,7 @@ layout stays as it was, and Ctrl+Shift+L switches back.
 
 - **Update:** press **↑ Update** in the title bar when it shows, or `git pull` and run the installer again.
 - **Remove:** delete `layouts/kanbarn.json`, `layouts/kanbarn.svg` and `mods/kanbarn/` from Herdr's folder, stop the server with
-  `hc kill kanbarn-server`, stop any dev server still running from its card (or `hc kill` each `kbdev-…` in `hc ls`), and delete `~/.kanbarn` (sandbox records, the broker's sign-ins, your routines and the
+  `hc kill kanbarn-server`, stop any dev server or command still running from its card (or `hc kill` each `kbdev-…` and `kbact-…` in `hc ls`), and delete `~/.kanbarn` (sandbox records, the broker's sign-ins, your routines and the
   commands you've allowed). If you used sandboxes, also remove the router and its network:
   `docker rm -f kanbarn-router` and `docker network rm kanbarn-sandboxes`.
 - **Herdr's folder** is `~/.config/herdr-app`, or `$HERDR_APP_HOME` when that's set. The installers copy into it
@@ -58,7 +58,7 @@ layout stays as it was, and Ctrl+Shift+L switches back.
 3. **Make the lanes yours.** Double-click a lane's name to rename it, press **+ Add lane** for another, and drag cards
    along as the work moves. A card that needs you pulses and shows the question.
 4. **Give a project its buttons.** On a card's **⋯**, pick **Project settings…**, then **Set up with Claude**. It
-   writes a `.kanbarn.yml` that gives the project's cards a Start button and links: [Project settings](#project-settings).
+   writes a `.kanbarn.yml` that gives the project's cards a Start button, links and buttons for its commands: [Project settings](#project-settings).
 
 When you want more:
 
@@ -95,7 +95,7 @@ When you want more:
 - **Routines** (top right): commands typed into a card's session on a schedule; see [Routines](#routines).
 - **Reviews** (top right): PRs waiting for your review and your own open ones, in the reviewer.
 - **Project settings** (**⚙ Project** on an open session, or a card's **⋯**): a Start button for the project's dev
-  server and links to what it serves; see [Project settings](#project-settings).
+  server, links to what it serves, and buttons for its other commands; see [Project settings](#project-settings).
 - **Drag cards** between lanes, or up and down within one. The order is kept.
 - **Lanes:** **+ Add lane** at the end of the board. Double-click a lane's name to rename it. Its **⋯** moves it,
   adds a lane after it, makes it where new sessions start, or deletes it (its cards move to the lane before).
@@ -120,7 +120,7 @@ As you, on your machine: `gh` (to look up PRs, list your repos and clone), `git`
 check a folder before cloning, and tell which repo a project's settings and dev servers belong to), `hc read` (to show what a waiting agent asks), `herdr-app do` (to start sessions), `code` (Open in VS Code),
 your system's open command for links, and `node server/bin/kanbarn.js` from this checkout (the server, usage, sandboxes, projects).
 That last one reads the `.kanbarn.yml` at the root of each card's checkout, and once you've allowed a project's command
-and pressed Start, runs it under `hc`: [Project settings](#project-settings). Health runs each tool it checks
+and pressed its button, runs it under `hc`: [Project settings](#project-settings). Health runs each tool it checks
 (`claude --version` and the like) and, every hour, `git fetch` in Kanbarn's own checkout to look for an update. Only when you press
 them, **Update** runs `git pull --ff-only` and the installer there, and **Fix** the installer or a restart of Kanbarn's server:
 [Health](#health). The board itself reads no files outside
@@ -187,7 +187,7 @@ card: tbc1f9850fa94f7f83381ac9eed7281301
 A repo can say what its cards do, in a `.kanbarn.yml` at its root. Open it with **⚙ Project** on an open session, or
 **Project settings…** on a card's **⋯**. **Set up with Claude** (or Codex, on a Codex card or where only
 that is installed) starts a session that reads the repo and fills the file
-in; **Fill it in myself** gives you a form. It has two sections, both optional:
+in; **Fill it in myself** gives you a form. It has three sections, all optional:
 
 ```yaml
 # The dev server: gives the card Start and Stop, and a button for each link.
@@ -197,6 +197,15 @@ run:
     Web: http://localhost:5173
     Admin: http://localhost:8001
 
+# Commands: a button each, for one that finishes by itself.
+actions:
+  Run tests:
+    command: npm test
+  Release:
+    command: npm run release
+    confirm: Uploads it to the store   # asks this first, every time
+    sandbox: false                     # only on this computer
+
 # What this project's cards show.
 card:
   vscode: false
@@ -204,6 +213,9 @@ card:
 
 - **On the card:** **▶ Start**, **Stop** while it runs, and the first three links (the rest are in the dialog). Links on
   localhost light up while the server runs. If it stops by itself the card says so, and the dialog has its last output.
+- **Commands:** the card has a button for the first three (**+N** has the rest, and so does its **⋯**), which shows whether
+  it's running, done or failed. Press it to run the command, beside the dev server if that's on. While it runs, a press
+  shows its output instead, so it never runs twice in one checkout. See [Commands](#commands).
 - **The switch** adds `enabled: false`, which hides the section and keeps its settings. Kanbarn changes only the
   setting you touched, so your comments and layout stay (a setting you remove takes the comment on its own line with
   it); what it can't change safely it asks you to change by hand.
@@ -225,6 +237,24 @@ card:
 - **It keeps running** with the window closed, and stops when you end the checkout's last session from its card.
 
 In a terminal: `node bin/kanbarn.js project` in `server/`, with `--dir <folder>`.
+
+### Commands
+
+Each one under `actions:` has a name, which is its button, and:
+
+- **`command`:** runs at the repo's root in the same kind of shell as the dev server, and has to finish by itself. Nobody is
+  there to type an answer, so it can't ask for a password, say. Exit code 0 is done; any other is failed.
+- **`confirm`** (optional): a text to ask with before every run. It's apart from allowing the command, which you do once.
+- **`sandbox: false`** (optional): only for this computer. A sandbox's cards don't have the button.
+
+Add, change or remove them in **Project settings**, or in the file.
+
+- **When it ends** you get a notification, also when you closed the window meanwhile: then it comes when you open it again.
+  Project settings shows the last lines it printed until the next run.
+- **Stop** (in Project settings) sends Ctrl+C once and waits, so a command can clean up after itself. If it's still there a
+  minute later, **Force stop** ends it at once.
+- **Ending the card's session** doesn't stop a command on this computer: it runs on and you still hear how it went. A
+  sandbox goes with its last session, and what runs in it is cut off. **End session** tells you which it'll be.
 
 ### What allowing a command covers
 
