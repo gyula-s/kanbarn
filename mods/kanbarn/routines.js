@@ -225,7 +225,7 @@ function row(view, ui, r, names) {
   const word = r.last?.word;
   const dot = r.error || word === "failed" ? t.ansi1 : r.paused ? t.dim : r.waiting || word === "skipped" || word === "missed" ? t.blocked : t.done;
   const small = (id, label, action, danger) => div().id(id).flex_none().px(7).h(22).flex().items_center().rounded(6).border(1).border_color(t.input).bg(t.raised)
-    .text_size(11.5).text_color(danger ? t.ansi1 : t.foreground).cursor_pointer().hover((st) => st.bg(t.hover))
+    .text_size(11.5).text_color(danger ? t.ansi1 : t.foreground).cursor_pointer().hover((st) => st.bg(t.hover)).active((st) => st.opacity(0.6))
     .on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(label);
   return v_flex().id(`r-${r.slug}`).gap(4).px(11).py(9).rounded(8).border(1).border_color(t.border).bg(t.surface)
     .child(h_flex().gap(8).items_center()

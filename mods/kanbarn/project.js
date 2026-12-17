@@ -293,7 +293,7 @@ export function projectLine(s) {
   const p = projectOf(s);
   const e = p?.error ?? (p?.run?.on ? p.run.error : null) ?? p?.actions?.error ?? p?.card?.error;
   if (!e) return null;
-  return div().id(`project-bad-${s.id}`).min_w(0).truncate().text_size(11).text_color(theme().ansi1).tooltip(problemText(e)).cursor_pointer()
+  return div().id(`project-bad-${s.id}`).min_w(0).truncate().text_size(11).text_color(theme().ansi1).tooltip(problemText(e)).cursor_pointer().active((st) => st.opacity(0.6))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click((_e, cx) => { cx.stop_propagation(); openProject(s); })
     .child(problemText(e));
@@ -612,7 +612,7 @@ function runSection(view, ui, s, p) {
   }
   box.children(r.links.map((l, i) => {
     const live = linkLive(p, r, l);
-    return h_flex().id(`run-link-${i}`).gap(8).items_center().when(live, (el) => el.cursor_pointer().on_click(() => openUrl(l.opens.url)))
+    return h_flex().id(`run-link-${i}`).gap(8).items_center().when(live, (el) => el.cursor_pointer().active((st) => st.opacity(0.6)).on_click(() => openUrl(l.opens.url)))
       .child(div().w(110).flex_none().truncate().text_size(12).text_color(live ? t.foreground : t.dim).child(l.name))
       .child(div().min_w(0).truncate().font_family("JetBrains Mono").text_size(11.5).text_color(live ? t.accent : t.dim).child(l.opens.url ?? l.opens.why));
   }));

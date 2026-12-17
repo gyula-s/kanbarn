@@ -126,7 +126,7 @@ export function healthChip(view, open) {
       : `Everything Kanbarn leans on checks out (last checked ${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}). Click for the details.`;
   return h_flex().id("health").flex_none().h(28).px(10).gap(6).items_center().rounded(7).border(1)
     .border_color(bad.length ? color : t.input).when(!bad.length, (el) => el.bg(t.raised))
-    .text_size(12.5).text_color(color).cursor_pointer().hover((st) => st.opacity(0.85))
+    .text_size(12.5).text_color(color).cursor_pointer().hover((st) => st.opacity(0.85)).active((st) => st.opacity(0.6))
     .tooltip(tip)
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click((_e, cx) => { cx.stop_propagation(); open(); })
@@ -166,11 +166,11 @@ export function healthDialog(view, ui) {
           .when(Boolean(hint), (el) => el.child(div().text_size(11.5).text_color(t.muted).child(hint)))
           .when(Boolean(command), (el) => el.child(h_flex().gap(6).items_center()
             .child(div().min_w(0).truncate().font_family("JetBrains Mono").text_size(11).text_color(t.muted).child(command))
-            .child(div().id(`copy-${c.id}`).flex_none().px(6).rounded(4).bg(t.raised).text_size(11).text_color(t.accent).cursor_pointer()
+            .child(div().id(`copy-${c.id}`).flex_none().px(6).rounded(4).bg(t.raised).text_size(11).text_color(t.accent).cursor_pointer().active((st) => st.opacity(0.6))
               .on_click((_e, cx) => { copyText(command).then(() => { view.copied = c.id; cx.notify(); }, () => {}); })
               .child(view.copied === c.id ? "Copied" : "Copy"))
             .when(Boolean(repair), (el) => el.child(div().id(`fix-${c.id}`).flex_none().px(6).rounded(4).bg(t.raised).text_size(11).text_color(busy ? t.dim : t.accent)
-              .when(!busy, (b) => b.cursor_pointer().on_click((_e, cx) => view.fix(cx, [repair])))
+              .when(!busy, (b) => b.cursor_pointer().active((st) => st.opacity(0.6)).on_click((_e, cx) => view.fix(cx, [repair])))
               .child(repair === "update" ? (busy && fix.names?.includes(repair) ? "Updating…" : "Update") : busy && fix.names?.includes(repair) ? "Fixing…" : "Fix")))))
           .when(Boolean(failed), (el) => el.child(div().text_size(11.5).text_color(t.ansi1).child(failed)))));
     }
