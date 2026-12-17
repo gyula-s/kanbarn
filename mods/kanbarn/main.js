@@ -11,6 +11,7 @@ import { ensureServer, isSandbox, kanbarn, openPage, openReview, openUrl, prOf }
 import { cardLine, followRoutines, initRoutinesDialog, initSchedule, refreshRoutines, routinesDialog, routinesOf, scheduleFields } from "./routines.js";
 import { followHealth, healthChip, healthDialog } from "./doctor.js";
 import { confirmDialog, dialogCard, doProjectWork, endNote, followProjects, hasProject, initProject, menuActions, openProject, projectActions, projectDialog, projectLine, shows, stopWithLast } from "./project.js";
+import { goneQuiet, quietNow } from "./quiet.js";
 import { NAMES, initSignins, read as readSignins, ready, signinsPanel } from "./signins.js";
 import { parseRepo, looksLikeUrl, repoName, cachedRepos, loadRepos, matchRepos, checkRepoFolder, cloneInto } from "./repos.js";
 
@@ -59,7 +60,6 @@ const PR_MAX = 200;
 const TICK_MS = 5000;
 const FOLDERS = "kanbarn.folders"; // terminal -> {from, cwd, branch}: where a Claude that left its first folder is now
 const FOLDERS_MS = 10_000;
-const QUIET_MS = 5 * 60_000; // a working Claude that writes nothing for this long is worth a look; few answers or commands take that long
 const QUIET_READ_MS = 30_000;
 const QUIET_TOLD = "kanbarn.quietTold"; // terminal -> the last write it was already notified about
 const PR_COLORS = { OPEN: "#53cf91", DRAFT: "#8a898e", MERGED: "#a690e8", CLOSED: "#e0707f" };
@@ -469,17 +469,13 @@ export default class Kanbarn extends View {
     cx.spawn(async (cx) => {
       try {
         const got = JSON.parse(await kanbarn(["quiet", ...list.map((s) => s.agent.address), "--json"], 30_000));
-        const next = {}, told = {}, was = shared(QUIET_TOLD) ?? {};
-        for (const s of list) {
-          const a = s.agent.address, q = got[a];
-          if (!q) continue;
-          const since = Math.max(q.at, s.agent.since ?? 0, this.woke ?? 0);
-          if (Date.now() - since < QUIET_MS) continue;
-          next[a] = { since, tool: q.tool };
-          told[a] = q.at;
-          if (was[a] !== q.at) notify({ title: `${s.name} has gone quiet`, body: `Nothing for ${dur(Date.now() - since)}${q.tool ? `, waiting for ${q.tool}` : ""}. It may be stuck.`, level: "warning" });
+        const was = shared(QUIET_TOLD) ?? {};
+        const { quiet, told, news } = goneQuiet(list, got, { now: Date.now(), woke: this.woke, told: was });
+        for (const s of news) {
+          const { since, tool } = quiet[s.agent.address];
+          notify({ title: `${s.name} has gone quiet`, body: `Nothing for ${dur(Date.now() - since)}${tool ? `, waiting for ${tool}` : ""}. It may be stuck.`, level: "warning" });
         }
-        this.quiet = next;
+        this.quiet = quiet;
         if (JSON.stringify(told) !== JSON.stringify(was)) setShared(QUIET_TOLD, told);
         cx.notify();
       } catch { /* as it was */ }
@@ -667,7 +663,7 @@ export default class Kanbarn extends View {
     }
     if (s.status === "working") {
       const since = s.tab.working_since;
-      const q = shows(s, "quiet") ? this.quiet?.[s.agent?.address] : null;
+      const q = shows(s, "quiet") ? quietNow(this.quiet, s) : null;
       return h_flex().gap(6).items_center().child(spinner(11, t.working))
         .child(div().min_w(0).truncate().text_size(12).text_color(q ? t.blocked : t.muted)
           .child(line("Working", since && dur(this.now - since), q && `quiet for ${dur(this.now - q.since)}${q.tool ? ` (${q.tool})` : ""}`)));
