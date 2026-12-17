@@ -10,7 +10,7 @@ import {
 import { ensureServer, isSandbox, kanbarn, openPage, openReview, openUrl, prOf } from "./local.js";
 import { cardLine, followRoutines, initRoutinesDialog, initSchedule, refreshRoutines, routinesDialog, routinesOf, scheduleFields } from "./routines.js";
 import { followHealth, healthChip, healthDialog } from "./doctor.js";
-import { confirmDialog, dialogCard, doProjectWork, endNote, followProjects, hasProject, initProject, menuActions, openProject, projectActions, projectDialog, projectLine, showsButton, stopWithLast } from "./project.js";
+import { confirmDialog, dialogCard, doProjectWork, endNote, followProjects, hasProject, initProject, menuActions, openProject, projectActions, projectDialog, projectLine, shows, stopWithLast } from "./project.js";
 import { NAMES, initSignins, read as readSignins, ready, signinsPanel } from "./signins.js";
 import { parseRepo, looksLikeUrl, repoName, cachedRepos, loadRepos, matchRepos, checkRepoFolder, cloneInto } from "./repos.js";
 
@@ -86,7 +86,7 @@ function dur(ms) {
 
 // Stopped, seen or not: Herdr calls a finished agent "idle" once you've looked at it, but it still waits for its next
 // instruction.
-const yourTurn = (s) => Boolean(s.agent) && (s.status === "done" || s.status === "idle");
+const yourTurn = (s) => Boolean(s.agent) && (s.status === "done" || s.status === "idle") && shows(s, "your_turn");
 // When its agent last changed state (looking at it doesn't count), or null.
 const changedAt = (s) => s.agent?.since ?? s.tab.changed_at ?? null;
 
@@ -463,7 +463,7 @@ export default class Kanbarn extends View {
     if (this.quietRead && now - this.quietRead > 3 * QUIET_READ_MS) this.woke = now;
     this.quietRead = now;
     if (this.quietReading) return;
-    const list = sessions().filter((s) => s.status === "working" && s.agent?.status === "working" && s.agent.app === "claude-code" && !s.space.machine);
+    const list = sessions().filter((s) => s.status === "working" && s.agent?.status === "working" && s.agent.app === "claude-code" && !s.space.machine && shows(s, "quiet"));
     if (!list.length) { this.quiet = {}; return; }
     this.quietReading = true;
     cx.spawn(async (cx) => {
@@ -667,12 +667,13 @@ export default class Kanbarn extends View {
     }
     if (s.status === "working") {
       const since = s.tab.working_since;
-      const q = this.quiet?.[s.agent?.address];
+      const q = shows(s, "quiet") ? this.quiet?.[s.agent?.address] : null;
       return h_flex().gap(6).items_center().child(spinner(11, t.working))
         .child(div().min_w(0).truncate().text_size(12).text_color(q ? t.blocked : t.muted)
           .child(line("Working", since && dur(this.now - since), q && `quiet for ${dur(this.now - q.since)}${q.tool ? ` (${q.tool})` : ""}`)));
     }
     if (yourTurn(s)) return div().text_size(12).text_color(t.done).truncate().child(line(s.status === "done" && "Finished", "Your turn", time));
+    if (s.status === "done") return div().text_size(12).text_color(t.done).child("Finished"); // without "your turn", until it's looked at
     if (!s.agent) return div().text_size(12).text_color(t.dim).child(s.program?.shell ? "No agent · shell open" : s.program?.name ?? "");
     return null;
   }
@@ -705,7 +706,7 @@ export default class Kanbarn extends View {
     const t = theme();
     const { pr, repo } = this.onGithub(s);
     const out = [];
-    if (pr && showsButton(s, "pr")) {
+    if (pr && shows(s, "pr")) {
       out.push(this.action(`pr-${s.id}`, [
         div().w(6).h(6).rounded(3).bg(PR_COLORS[pr.state] ?? t.dim),
         div().child(`#${pr.number} ${pr.state.toLowerCase()}`),
@@ -713,9 +714,9 @@ export default class Kanbarn extends View {
       ], () => openUrl(pr.url), pr.title ? `${pr.title}: open the PR on GitHub` : "Open the PR on GitHub"));
     }
     const target = pr && prOf(pr.url);
-    if (target && showsButton(s, "review")) out.push(this.action(`review-${s.id}`, [div().child("Review")], () => openReview(target).catch(report("Couldn't open the reviewer")), "Open the PR in Kanbarn's reviewer"));
-    if (repo && showsButton(s, "github")) out.push(this.action(`gh-${s.id}`, [div().child("GitHub"), div().text_color(t.muted).child("↗")], () => openUrl(githubUrl(repo, s.branch)), `${repo}${s.branch ? ` at ${s.branch}` : ""} on GitHub`));
-    if (s.cwd && !s.space.machine && showsButton(s, "vscode")) out.push(this.action(`code-${s.id}`, [div().child("VS Code")], () => exec("code", ["-n", s.cwd])));
+    if (target && shows(s, "review")) out.push(this.action(`review-${s.id}`, [div().child("Review")], () => openReview(target).catch(report("Couldn't open the reviewer")), "Open the PR in Kanbarn's reviewer"));
+    if (repo && shows(s, "github")) out.push(this.action(`gh-${s.id}`, [div().child("GitHub"), div().text_color(t.muted).child("↗")], () => openUrl(githubUrl(repo, s.branch)), `${repo}${s.branch ? ` at ${s.branch}` : ""} on GitHub`));
+    if (s.cwd && !s.space.machine && shows(s, "vscode")) out.push(this.action(`code-${s.id}`, [div().child("VS Code")], () => exec("code", ["-n", s.cwd])));
     out.push(...projectActions(this, s, (...a) => this.action(...a), sessions));
     return out.length ? h_flex().flex_wrap().gap(6).pt(3).children(out) : null;
   }
@@ -732,7 +733,7 @@ export default class Kanbarn extends View {
     const d = this.drag;
     const lifted = d?.moved && d.id === s.id;
     const marker = d?.moved && lane && d.lane === lane && d.before === s.id && d.id !== s.id;
-    const color = { working: t.working, blocked: t.blocked, done: t.done, idle: t.done }[s.status] ?? t.dim;
+    const color = { working: t.working, blocked: t.blocked, done: t.done, idle: yourTurn(s) ? t.done : t.idle }[s.status] ?? t.dim;
     const dot = s.status === "blocked"
       ? div().w(8).h(8).flex_none().rounded(4).bg(color).loop("opacity", { from: 0.35, to: 1, period: 1200 })
       : div().w(8).h(8).flex_none().rounded(4).when(Boolean(s.agent), (el) => el.bg(color)).when(!s.agent, (el) => el.border(1).border_color(t.dim));

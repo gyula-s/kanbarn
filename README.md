@@ -113,6 +113,9 @@ In **Settings → Look**, while the board is shown:
 - **Cards:** *Full*, or *Compact* (just the name and status).
 - **GitHub, PR, Review and VS Code button on cards:** *Show* (the default) or *Hide* each, for every project that
   doesn't say itself in its [Project settings](#project-settings). Without the PR button, cards don't show a PR's status.
+- **Your turn and Gone quiet on cards:** *Show* (the default) or *Hide* each, for every project that doesn't say itself.
+  Without *Your turn*, a card says *Finished* until you look at it, and the title bar doesn't count it. Without
+  *Gone quiet*, there's no notification either.
 - **Session panel width:** *Drag* (keeps the width you drag it to), *Narrow* or *Wide*.
 - **PR links from terminals:** where a GitHub PR link opens when you Cmd-click (Ctrl-click) it in a terminal:
   *GitHub* (the default) or *Kanbarn reviewer*.
@@ -227,6 +230,7 @@ card:
 - **Buttons on cards:** `github`, `pr`, `review` and `vscode` each show (`true`) or hide (`false`) that button on this
   project's cards. One left out (**Default** in the dialog) follows **Settings → Look**, which is for every project.
   What you hide is still in a card's **⋯**.
+- **What the agent is up to:** `your_turn` and `quiet` under `card:` work the same way, for *Your turn* and *Gone quiet*.
 - **Every checkout:** the file is part of the repo, so commit it, and each checkout has it once it pulls. Cards read
   it again every 10 seconds.
 - **Allowing a command:** a repo's file can name any command, so nothing runs until you've seen that command and pressed

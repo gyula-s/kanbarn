@@ -40,7 +40,7 @@ kanbarn project [show] [--dir <folder>] [--machine <sandbox machine>] [--json]
 kanbarn project start [--allow <id>] [--replace] | stop | output
                                  the dev server; --allow lets the command "show" gave that id run, for this repo
 kanbarn project turn run on|off
-kanbarn project set-card github|pr|review|vscode on|off|default
+kanbarn project set-card github|pr|review|vscode|your_turn|quiet on|off|default
                                  whether its cards have that button; default follows Herdr's Settings > Look
 kanbarn project set-run '{"command": "npm run dev", "links": [{"name": "Web", "url": "http://localhost:5173"}]}'
 kanbarn project run <name> [--allow <id>] [--confirmed] | halt <name> [--force] | output <name>
@@ -204,7 +204,7 @@ async function projectCmd(sub = 'show') {
         v.actions?.error && `actions: BROKEN ${at(v.actions.error)}`,
         ...(v.actions?.list ?? []).map((a) => `${a.name}: ${a.here ? a.state : 'only on this computer'}${a.exit ? ` (exit code ${a.exit})` : ''}${a.gone ? ", and not in the file any more" : ''}\n  ${a.command}`
           + (a.gone || a.approved || !a.here ? '' : `\n  not allowed yet; to allow and run it: kanbarn project run ${quoted(a.name)} ${to} --allow ${a.approval}${a.confirm ? ' --confirmed' : ''}`)),
-        v.card && `card: ${v.card.error ? `BROKEN ${at(v.card.error)}` : ['github', 'pr', 'review', 'vscode'].map((k) => `${k} ${{ true: 'on', false: 'off' }[v.card[k]] ?? 'default'}`).join(', ')}`].filter(Boolean).join('\n');
+        v.card && `card: ${v.card.error ? `BROKEN ${at(v.card.error)}` : Object.keys(v.card).filter((k) => k !== 'error').map((k) => `${k} ${{ true: 'on', false: 'off' }[v.card[k]] ?? 'default'}`).join(', ')}`].filter(Boolean).join('\n');
     });
   }
   if (sub === 'start') return out(await P.start(dir, machine, { allow: flag('allow') ?? null, replace: rest.includes('--replace') }), (v) => `Running: hc read ${v.address}`);

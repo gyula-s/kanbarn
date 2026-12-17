@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import YAML from 'yaml';
 
 export const FILE_NAME = '.kanbarn.yml';
-const CARD_KEYS = ['github', 'pr', 'review', 'vscode']; // the buttons a card can have
+export const CARD_KEYS = ['github', 'pr', 'review', 'vscode', 'your_turn', 'quiet']; // what a card can show: buttons, then what its agent is up to
 const RUN_KEYS = ['enabled', 'command', 'links'];
 const ACTION_KEYS = ['command', 'confirm', 'sandbox'];
 const MAX_COMMAND = 2000;
