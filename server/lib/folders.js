@@ -1,5 +1,5 @@
 // The folder each Claude session is in now. Claude's own process stays in the folder it was started in; where its
-// commands run is only in its session's log, as the last "cwd". Nothing else is read from that log.
+// commands run is only in its session's log, as the last "cwd".
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,24 +11,28 @@ const run = (bin, args) => new Promise((resolve) => {
   execFile(bin, args, { timeout: 10_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (err, stdout) => resolve(err ? null : stdout));
 });
 
-/** The folder the last line of a session's log that has one says, or null. */
-export function lastFolder(file) {
+/** The entries in the last `most` bytes of a log, newest first. */
+export function tailLines(file, most) {
   const fd = fs.openSync(file, 'r');
   try {
     const { size } = fs.fstatSync(fd);
-    for (const most of TAIL) {
-      const n = Math.min(size, most);
-      const b = Buffer.alloc(n);
-      fs.readSync(fd, b, 0, n, size - n);
-      for (const line of b.toString('utf8').split('\n').reverse()) {
-        let e;
-        try { e = JSON.parse(line); } catch { continue; } // cut off by where the tail began, or still being written
-        if (e && typeof e.cwd === 'string' && !e.isSidechain) return e.cwd;
-      }
-      if (n === size) break;
-    }
-    return null;
+    const n = Math.min(size, most);
+    const b = Buffer.alloc(n);
+    fs.readSync(fd, b, 0, n, size - n);
+    return b.toString('utf8').split('\n').reverse().flatMap((line) => {
+      try { return [JSON.parse(line)].filter(Boolean); } catch { return []; } // cut off by where the tail began, or still being written
+    });
   } finally { fs.closeSync(fd); }
+}
+
+/** The folder the last line of a session's log that has one says, or null. */
+export function lastFolder(file) {
+  for (const most of TAIL) {
+    const e = tailLines(file, most).find((x) => typeof x.cwd === 'string' && !x.isSidechain);
+    if (e) return e.cwd;
+    if (fs.statSync(file).size <= most) break;
+  }
+  return null;
 }
 
 function logOf(id, started) {
@@ -39,11 +43,16 @@ function logOf(id, started) {
   return fs.readdirSync(root).map((d) => path.join(root, d, `${id}.jsonl`)).find((f) => fs.existsSync(f)) ?? null;
 }
 
-async function folderOf(address) {
+/** A terminal, as hc tells it, and the log of the Claude in it (null: none found). */
+export async function sessionOf(address) {
   const t = JSON.parse(await run('hc', ['get', address, '--json']));
   const pid = Number(t.foreground?.pid ?? t.pid);
   const s = JSON.parse(fs.readFileSync(path.join(configDir(), 'sessions', `${pid}.json`), 'utf8'));
-  const log = logOf(s.sessionId, s.cwd);
+  return { t, log: logOf(s.sessionId, s.cwd) };
+}
+
+async function folderOf(address) {
+  const { t, log } = await sessionOf(address);
   const cwd = log && lastFolder(log);
   if (!cwd || !path.isAbsolute(cwd) || cwd === t.cwd || !fs.statSync(cwd).isDirectory()) return null;
   return { from: t.cwd, cwd, branch: (await run('git', ['-C', cwd, 'symbolic-ref', '--short', '-q', 'HEAD']))?.trim() || null };
