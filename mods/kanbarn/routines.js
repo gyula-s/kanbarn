@@ -5,6 +5,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { checking, closeOverlay, props, setShared, shared, theme } from "herdr";
 import { kanbarn } from "./local.js";
+import { scrolls } from "./scroll.js";
 
 const POLL_MS = 30_000;
 const IDLE_POLL_MS = 120_000; // with no routines, a file added by hand still shows within two minutes
@@ -205,13 +206,13 @@ function listView(view, ui) {
   const p = props() ?? {};
   const list = routineList();
   const names = new Map(ui.sessions().map((s) => [s.id, s.name]));
-  const body = v_flex().id("routine-list").max_h(460).overflow_y_scrollbar().gap(8);
+  const body = v_flex().gap(8);
   if (list === null) body.child(div().text_size(12).text_color(view.routinesError ? t.ansi1 : t.dim).child(view.routinesError ?? "Loading…"));
   else if (!list.length) body.child(div().py(10).text_size(12).text_color(t.dim).child("No routines yet. A routine belongs to a card: pick one below, or use Routine… on a card's menu."));
   else body.children(list.map((r) => row(view, ui, r, names)));
   return v_flex().gap(12)
     .child(div().text_size(12).text_color(t.muted).child("A routine types a command or prompt into a card's session on a schedule, as you would: /clear first, then the routine. A busy session gets half an hour to come free. It runs while the Herdr window is closed too, as long as Kanbarn's server runs."))
-    .child(body)
+    .child(scrolls("routine-list", 460, body))
     .when(Boolean(view.error), (el) => el.child(div().text_size(12).text_color(t.ansi1).child(view.error)))
     .child(h_flex().gap(8).justify_end()
       .child(ui.button("routine-add", "Add routine", false, (cx) => { openForm(view, cx); cx.notify(); }))
@@ -263,8 +264,8 @@ function form(view, ui) {
     .child(label("What to type"))
     .child(ui.field(f.prompt).font_family("JetBrains Mono"))
     .child(label("The card it runs in"))
-    .child(h_flex().id("r-cards").flex_wrap().gap(6).max_h(130).overflow_y_scrollbar()
-      .children(cards.map((s) => ui.chip(`r-card-${s.id}`, s.name, f.card === s.id, () => { f.card = s.id; f.cardName = s.name; }))))
+    .child(scrolls("r-cards", 130, h_flex().flex_wrap().gap(6)
+      .children(cards.map((s) => ui.chip(`r-card-${s.id}`, s.name, f.card === s.id, () => { f.card = s.id; f.cardName = s.name; })))))
     .when(gone, (el) => el.child(div().text_size(11.5).text_color(t.ansi1).child(`Its card (${f.cardName || f.card}) has ended: pick another.`)))
     .when(!cards.length, (el) => el.child(div().text_size(11.5).text_color(t.dim).child("No card has an assistant running. Start a session first.")))
     .child(label("When"))

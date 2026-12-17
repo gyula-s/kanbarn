@@ -7,6 +7,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, closeOverlay, props, readTextFile, setShared, shared, theme, window } from "herdr";
 import { copyText, kanbarn } from "./local.js";
+import { scrolls } from "./scroll.js";
 
 const EVERY_MS = 10 * 60_000;
 const FULL_EVERY = 6; // of those looks, every sixth is in full: hourly
@@ -144,7 +145,7 @@ export function healthDialog(view, ui) {
   const repairs = [...new Set(problems().map((c) => c.repair).filter(Boolean))];
   let told = false; // whether a check shows why the last fix failed
   const groups = [...new Set(checks.map((c) => c.group))];
-  const list = v_flex().id("health-list").max_h(520).overflow_y_scrollbar().gap(4);
+  const list = v_flex().gap(4);
   if (!checks.length) list.child(div().text_size(12).text_color(t.dim).child("Checking…"));
   for (const g of groups) {
     list.child(div().pt(8).text_size(11.5).font_semibold().text_color(t.muted).child(g));
@@ -188,7 +189,7 @@ export function healthDialog(view, ui) {
     .when(Boolean(lost), (el) => el.child(h_flex().gap(8).items_center()
       .child(div().flex_1().min_w(0).text_size(12).text_color(t.ansi1).child(lost?.error ?? ""))
       .child(ui.button("health-retry", "Try again", false, (cx) => view.fix(cx, lost.names)))))
-    .child(list)
+    .child(scrolls("health-list", 520, list))
     .child(h_flex().gap(8).justify_end()
       .when(repairs.length > 1, (el) => el.child(ui.button("health-fix", busy ? "Fixing…" : "Fix all", false, (cx) => view.fix(cx, repairs))))
       .child(ui.button("health-again", view.healthBusy ? "Checking…" : "Check again", false, (cx) => view.checkHealth(cx)))
