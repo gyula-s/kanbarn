@@ -140,7 +140,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   every part from `props().part`: `top`, `board`, `panel` in the layout; `menu`, `lane` as popups; `new`, `signins`,
   `routines`, `health`, `project` and `project-run` (a command's question) as dialogs. `repos.js` holds the GitHub repo listing and folder checks, `local.js` starts and calls Kanbarn's server, `signins.js` is the sign-ins panel,
   `routines.js` the Routines dialog, schedule fields and card line, `doctor.js` the health chip and dialog, `project.js` the project buttons and dialog,
-  `link.js` handles PR links, `spinner.svg` is the spinner. The installer writes `kanbarn.json` (`{root}`: the
+  `scroll.js` a list that scrolls past a maximum height, `link.js` handles PR links, `spinner.svg` is the spinner. The installer writes `kanbarn.json` (`{root}`: the
   checkout) beside them.
 - **Server** `server/` (Node, Express): the reviewer pages and API behind a cookie, `/broker/*` behind per-sandbox
   keys, `/api/health`, the routines' scheduler (a pass every 20s), and the `kanbarn` command (`serve`, `url`,
@@ -183,6 +183,8 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 - Herdr ends everything a dialog or menu started when it closes, also what was spawned without an owner. What has to
   finish (starting a dev server, saving) goes through `kanbarn.projectWork`, which the title bar does.
 - `hc kill` is a hangup and, a second later, a kill. A program that has to clean up gets Ctrl+C (`hc keys`) instead, once.
+- `overflow_y_scrollbar()` with a `max_h` cuts the rest off and doesn't scroll. Use `overflow_y_scroll()` with a
+  `Scrollbar.vertical(<same id>)` over it (`scroll.js`).
 - Mods have no `setTimeout` or `fetch`: wait on the server with `hc wait --output`, and talk to it through the
   `kanbarn` command. A wait only sees output printed after it starts, so read the screen first.
 

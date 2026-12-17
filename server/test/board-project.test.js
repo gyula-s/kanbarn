@@ -20,6 +20,7 @@ export const notify = (n) => said.push(n), checking = () => false, props = () =>
 export const opened = [];
 export const closeOverlay = () => {}, openOverlay = (o) => opened.push(o.props), exec = async () => ({ code: 0 }), layoutOptions = () => ({}), theme = () => ({}), window = () => ({});`);
 put('local.js', `export const H = {}; export const kanbarn = (args) => H.kanbarn(args), isSandbox = (m) => /^sbx-/.test(m ?? ''), openUrl = () => {};`);
+put('scroll.js', 'export const scrolls = () => {};');
 const source = path.join(import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname), '../../mods/kanbarn/project.js');
 // With a way in to the form, which only buttons open.
 put('project.js', `${fs.readFileSync(source, 'utf8')}\nexport { openForm, save };\n`);
@@ -218,4 +219,13 @@ test('ending a session says what becomes of its commands', async () => {
   list = [a, d];
   assert.equal(B.endNote(a, sessions), 'go keeps running');
   assert.equal(B.endNote(d, sessions), '2 commands will be cut off, as the sandbox goes');
+});
+
+test('no list pairs a maximum height with the kit\'s own scrollbar, which would cut it off', () => {
+  const dir = path.dirname(source);
+  for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.js'))) {
+    fs.readFileSync(path.join(dir, f), 'utf8').split('\n').forEach((line, i) => {
+      assert.ok(!(line.includes('.max_h(') && line.includes('overflow_y_scrollbar()')), `${f}:${i + 1}: use scrolls() from scroll.js`);
+    });
+  }
 });

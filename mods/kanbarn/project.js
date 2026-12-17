@@ -5,6 +5,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
 import { checking, closeOverlay, exec, layoutOptions, notify, openOverlay, props, setShared, shared, theme, window } from "herdr";
 import { isSandbox, kanbarn, openUrl } from "./local.js";
+import { scrolls } from "./scroll.js";
 
 const POLL_MS = 10_000;
 // What each card's folder has, read by the board and shared with every part: "machine|folder" -> the server's answer. (No
@@ -506,7 +507,7 @@ export function projectDialog(view, ui) {
     return frame.child(question(ui, asks, () => { view.confirming = null; }, (cx) => { view.confirming = null; runIt(view, cx, s, asks, allow); }));
   }
 
-  const body = v_flex().id("project-body").max_h(460).overflow_y_scrollbar().gap(12); // a long command or list of links scrolls
+  const body = v_flex().gap(12);
   if (p.error) body.child(note(problemText(p.error), t.ansi1));
   else if (p.run) body.child(runSection(view, ui, s, p));
   else {
@@ -519,7 +520,7 @@ export function projectDialog(view, ui) {
   if (!p.error || p.actions) body.child(actionSection(view, ui, s, p));
   if (!p.error) body.child(cardSection(view, ui, s, p));
   for (const w of p.warnings) body.child(note(problemText(w), t.blocked));
-  frame.child(body);
+  frame.child(scrolls("project-body", 460, body));
   if (view.projectError) frame.child(note(view.projectError, t.ansi1));
   frame.child(div().text_size(11.5).text_color(t.dim).child("These settings are part of the repo: commit the file, and other checkouts have them once they pull it."));
   return frame.child(h_flex().gap(8)
@@ -699,10 +700,10 @@ function form(view, ui, s) {
     .child(label("The command that starts the dev server, at the repo's root (leave empty for links only)"))
     .child(ui.field(f.command).font_family("JetBrains Mono"))
     .child(label("Links: a name, and the address it opens"))
-    .child(v_flex().id("form-links").max_h(300).overflow_y_scrollbar().gap(6).children(f.links.map((l, i) => h_flex().id(`form-link-${i}`).gap(8).items_center()
+    .child(scrolls("form-links", 300, v_flex().gap(6).children(f.links.map((l, i) => h_flex().id(`form-link-${i}`).gap(8).items_center()
       .child(div().w(130).flex_none().child(ui.field(l.name)))
       .child(div().flex_1().min_w(0).child(ui.field(l.url).font_family("JetBrains Mono")))
-      .child(ui.button(`form-rm-${i}`, "✕", false, (cx) => { f.links.splice(i, 1); cx.notify(); })))))
+      .child(ui.button(`form-rm-${i}`, "✕", false, (cx) => { f.links.splice(i, 1); cx.notify(); }))))))
     .child(h_flex().child(ui.button("form-add", "Add link", false, (cx) => { f.links.push(f.link()); cx.notify(); })))
     .when(Boolean(view.projectError), (el) => el.child(div().pt(6).text_size(12).text_color(t.ansi1).child(view.projectError)))
     .child(h_flex().pt(10).gap(8).justify_end()
