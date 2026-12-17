@@ -49,7 +49,7 @@ layout stays as it was, and Ctrl+Shift+L switches back.
 - The installers also run `npm install` in `server/`, and write `mods/kanbarn/kanbarn.json` with where this checkout
   is, so the board can start the server from it. Keep the checkout where it is, or install again after moving it.
 
-## Using it
+## Using it, differently
 
 - **New session** (top right): a name, a folder, the assistant and the lane it starts in.
   - **Assistant:** *Claude*, or *ChatGPT (Codex)* for OpenAI's Codex CLI. On this computer it needs that CLI
@@ -67,7 +67,7 @@ layout stays as it was, and Ctrl+Shift+L switches back.
 - **On each card:** its branch, its folder (click to show it in Finder or your file manager), and buttons for its
   **PR** (number and state: green open, grey draft, purple merged, red closed), **Review** (the PR in Kanbarn's
   reviewer), its branch on **GitHub**, and **VS Code**.
-- **Usage** (top right): your Claude plan's 5-hour and 7-day windows, and ChatGPT's when Codex is signed in, read
+- changed
   every 5 minutes (the endpoints refuse frequent reads). The tick
   is even pace for the time gone; *+N* means you're N points ahead of it. Amber when ahead or past 70%, red when far
   ahead or past 90%. Hover for when you'd run out at this rate.
