@@ -57,6 +57,8 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 
 - **Status**: working shows a green spinner and how long; blocked pulses its dot (opacity 0.35↔1 over 1.2s) and
   reads the question from the agent's screen; done is a `done` dot and "Finished"; idle is an `idle` dot.
+- **Folder**: a card shows where its Claude is now, with that folder's branch and buttons; the tooltip has where it was
+  started. Codex, sandboxes and other programs show the terminal's own folder. An open dialog stays on the folder it was opened for.
 - **Open and close**: clicking a card selects its space and tab, shows the side panel and focuses its lead pane (the
   agent's terminal, else the first). Clicking the board outside a card, Esc, or ✕ hides the panel. Nothing stops.
 - **Drag**: press on a card and move more than 6px to lift it (opacity 0.45). The lane under the pointer fills with
@@ -144,7 +146,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   checkout) beside them.
 - **Server** `server/` (Node, Express): the reviewer pages and API behind a cookie, `/broker/*` behind per-sandbox
   keys, `/api/health`, the routines' scheduler (a pass every 20s), and the `kanbarn` command (`serve`, `url`,
-  `usage`, `status`, `login`, `signin(s)`, `sandbox create|ls|router|rm`, `doctor [--quick]`, `fix update|install|server|status`,
+  `usage`, `status`, `login`, `signin(s)`, `sandbox create|ls|router|rm`, `folders <terminal>...`, `doctor [--quick]`, `fix update|install|server|status`,
   `routines ls|add|edit|rm|run|when`, `project show|cards|look|start|stop|output|turn|set-run|set-card|run|halt|watched|set-action|rm-action`). `project-file.js` reads and
   edits `.kanbarn.yml` (the `yaml` package gives positions; edits replace only that text), and `project.js` keeps the
   allowed commands and runs dev servers as `hc` terminals named `kbdev-<hash of machine and root>`, and the other commands as `kbact-<hash of machine, root and name>`. In `~/.kanbarn`, `approvals/` has a file for each allowed
@@ -153,7 +155,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 - **State** in `shared()`: `kanbarn.lanes` `[{id, name}]`, `kanbarn.newLane`, `kanbarn.cards` (tab → lane),
   `kanbarn.order` (tab ids top to bottom), `kanbarn.open`, `kanbarn.editLane`,
   `kanbarn.lastFolder`, `kanbarn.full` (`{px}` while full screen), `kanbarn.repos` (`{at, login, list}`, 10 minutes),
-  `kanbarn.routines` (the routine list the board reads), `kanbarn.health` (`{checks, at}`), `kanbarn.projects` (`"machine|folder"` → what `project cards` said), `kanbarn.projectWork` (what cards and dialogs ask for: the title bar does it, one thing at a time in each checkout), `kanbarn.projectBusy` (`"machine|root"` → what's under way there), `kanbarn.projectHeard` (job → its error or null, until its dialog has read it), `kanbarn.projectDone` (a count of jobs done; a read that began before the last one is dropped), `kanbarn.projectWatched` (terminal → `{name, project}` of each command whose end the title bar has still to tell), `kanbarn.fix` (`{state, what, names, error}`).
+  `kanbarn.routines` (the routine list the board reads), `kanbarn.health` (`{checks, at}`), `kanbarn.projects` (`"machine|folder"` → what `project cards` said), `kanbarn.projectWork` (what cards and dialogs ask for: the title bar does it, one thing at a time in each checkout), `kanbarn.projectBusy` (`"machine|root"` → what's under way there), `kanbarn.projectHeard` (job → its error or null, until its dialog has read it), `kanbarn.projectDone` (a count of jobs done; a read that began before the last one is dropped), `kanbarn.projectWatched` (terminal → `{name, project}` of each command whose end the title bar has still to tell), `kanbarn.folders` (terminal → `{from, cwd, branch}` of each Claude that left the folder it was started in), `kanbarn.projectOpened` (`{cwd, machine}` a project dialog was opened for last), `kanbarn.fix` (`{state, what, names, error}`).
 - **herdr**: `spaces`, `agents`, `panes`, `layout`, `layoutOptions`, `theme`, `shared`/`setShared`, `run`
   (`space.select`, `tab.select`, `layout.show`/`hide`, `pane.focus`, `tab.close`, `space.close`),
   `openOverlay`/`closeOverlay`, `exec`, `knownAgents`, `pickFolder`, `setAgentOrder`, `notify`,
@@ -162,7 +164,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   user/repos` (paginated), `gh repo view`, `gh repo clone`, `git rev-parse`/`remote get-url`, `ls -A` (`dir /b` on
   Windows), `hc read <terminal>` for blocked agents, `node server/bin/kanbarn.js usage --json` every minute (it reads the endpoints at most every 5 minutes, 10 after a 429, keeping the answer in `~/.kanbarn/usage.json`),
   `hc machine ls` and `kanbarn sandbox ls` every minute, `kanbarn routines --json` every 30s from the board (every 2
-  minutes while there are none), `kanbarn project cards` every 10s (for its own card, and `project look`, every 3s while Project settings is open), which run `hc ls --all --json`, `hc run|read|kill|rm` for dev servers and commands (`hc keys <t> ctrl+c` to stop a command, `hc get` for when it ended; `kanbarn project watched` every 5s while one runs), and `git config --get remote.origin.url` and `git cat-file` (with fetching off) in the checkout, `code` (then `open -t`, `xdg-open` or `explorer`) for Open file, `kanbarn doctor --json` 4s after the title bar opens and then `--quick` every 10
+  minutes while there are none), `kanbarn folders` every 10s (`hc get` per Claude, then the last `cwd` in its session's log under `~/.claude`), `kanbarn project cards` every 10s (for its own card, and `project look`, every 3s while Project settings is open), which run `hc ls --all --json`, `hc run|read|kill|rm` for dev servers and commands (`hc keys <t> ctrl+c` to stop a command, `hc get` for when it ended; `kanbarn project watched` every 5s while one runs), and `git config --get remote.origin.url` and `git cat-file` (with fetching off) in the checkout, `code` (then `open -t`, `xdg-open` or `explorer`) for Open file, `kanbarn doctor --json` 4s after the title bar opens and then `--quick` every 10
   minutes (in full every hour), `git fetch origin main` in Kanbarn's checkout with each full check, `kanbarn fix status` every second while a fix runs, `kanbarn routines when` as a schedule is typed, `herdr-app do space.new|tab.new`, `git remote get-url origin` per folder (every 5 minutes; 200 kept), `code -n`, `open`/`xdg-open`/`rundll32 url.dll`
   for links and `open`/`xdg-open`/`explorer` for folders.
 

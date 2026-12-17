@@ -33,6 +33,7 @@ kanbarn routines add --name <n> --when "<cron>" --card <tab id> --prompt <text> 
 kanbarn routines edit <slug> [--name …] [--when …] [--card …] [--card-name …] [--prompt …] [--clear on|off] [--paused on|off]
 kanbarn routines run|rm <slug>   run one now (if its assistant is free), or delete it
 kanbarn routines when "<cron>"   what a schedule means, and its next times
+kanbarn folders <terminal>...    where the Claude in each terminal is now, if it left the folder it was started in
 kanbarn project [show] [--dir <folder>] [--machine <sandbox machine>] [--json]
                                  what a checkout's .kanbarn.yml sets, and whether its dev server is running
 kanbarn project start [--allow <id>] [--replace] | stop | output
@@ -245,6 +246,7 @@ try {
   else if (cmd === 'sandbox') await sandbox(rest[0]);
   else if (cmd === 'routines') await routinesCmd(rest[0]);
   else if (cmd === 'project') await projectCmd(rest[0]);
+  else if (cmd === 'folders') out(await (await import('../lib/folders.js')).folders(rest.filter((a) => !a.startsWith('--'))), (v) => Object.entries(v).map(([a, f]) => `${a}: ${f.cwd}`).join('\n'));
   else if (cmd === 'fix') await fixCmd();
   else if (cmd === 'doctor') {
     const d = await import('../lib/doctor.js');

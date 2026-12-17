@@ -16,7 +16,7 @@ module('gpui-base', `export const v_flex = () => {}, h_flex = () => {};
 export const InputState = { new: ({ value }) => ({ value: () => value, set_value: (v) => { value = v; } }) };`);
 module('herdr', `export const S = {}, said = [];
 export const shared = (k) => S[k] ?? null, setShared = (k, v) => { S[k] = v === null ? null : JSON.parse(JSON.stringify(v)); };
-export const notify = (n) => said.push(n), checking = () => false, props = () => ({ tab: 'A', overlay: 'o' });
+export const notify = (n) => said.push(n), checking = () => false, P = { tab: 'A', overlay: 'o' }, props = () => P;
 export const opened = [];
 export const closeOverlay = () => {}, openOverlay = (o) => opened.push(o.props), exec = async () => ({ code: 0 }), layoutOptions = () => ({}), theme = () => ({}), window = () => ({});`);
 put('local.js', `export const H = {}; export const kanbarn = (args) => H.kanbarn(args), isSandbox = (m) => /^sbx-/.test(m ?? ''), openUrl = () => {};`);
@@ -26,7 +26,7 @@ const source = path.join(import.meta.dirname ?? path.dirname(new URL(import.meta
 put('project.js', `${fs.readFileSync(source, 'utf8')}\nexport { openForm, save };\n`);
 
 const load = (p) => import(pathToFileURL(path.join(TMP, p)).href);
-const { S, said, opened } = await load('node_modules/herdr/index.js');
+const { S, P, said, opened } = await load('node_modules/herdr/index.js');
 const { H } = await load('local.js');
 const B = await load('project.js');
 
@@ -219,6 +219,27 @@ test('ending a session says what becomes of its commands', async () => {
   list = [a, d];
   assert.equal(B.endNote(a, sessions), 'go keeps running');
   assert.equal(B.endNote(d, sessions), '2 commands will be cut off, as the sandbox goes');
+});
+
+test('a dialog stays on the folder it was opened for when Claude goes to another one, and that is still read', async () => {
+  const a = session('A', '/a');
+  const view = await board([a]);
+  B.openProject(a);
+  assert.equal(opened[0].dir, '/a');
+  list = [{ ...a, cwd: '/b', started: '/a' }];
+  P.dir = '/a';
+  try { assert.equal(B.dialogCard(sessions).cwd, '/a'); } finally { delete P.dir; }
+  view.reloadProjects(cx);
+  await until(() => S['kanbarn.projects']['|/b']);
+  assert.ok(S['kanbarn.projects']['|/a']);
+});
+
+test("a server runs on while a session started in its checkout has its Claude elsewhere", async () => {
+  const a = session('A', '/a');
+  await board([a, { ...session('B', '/b'), started: '/a' }], ['/a']);
+  endLast(a);
+  await wait(300);
+  assert.deepEqual([calls, [...on]], [[], ['/a']]);
 });
 
 test('no list pairs a maximum height with the kit\'s own scrollbar, which would cut it off', () => {

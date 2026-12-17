@@ -30,6 +30,7 @@ const CARD_ACTIONS = 3;
 const MENU_ACTIONS = 8;
 const FORCE_MS = 60_000; // a command asked to stop gets this long before there's a Force stop
 const ARMED_MS = 5_000;
+const OPENED = "kanbarn.projectOpened"; // {cwd, machine}: the folder a dialog was opened for last, read on even when no card is in it
 const keyOf = (s) => `${s.space.machine ?? ""}|${s.cwd}`;
 const here = (s) => Boolean(s?.cwd) && (!s.space.machine || isSandbox(s.space.machine));
 const at = (s) => ["--dir", s.cwd, ...(s.space.machine ? ["--machine", s.space.machine] : [])];
@@ -64,9 +65,11 @@ const stillBusy = (s) => `${doing(busyWith(s))} is still under way here: try aga
 // Whether a session other than `id` is in a checkout. One whose folder isn't read yet counts by its path, if at all.
 const sharesCheckout = (sessions, { id, root, machine }, unread = true) => sessions().some((x) => {
   if (x.id === id || !here(x) || (x.space.machine ?? null) !== machine) return false;
+  const under = (dir) => dir === root || Boolean(dir?.startsWith(`${root.replace(/[\\/]$/, "")}${root.includes("\\") ? "\\" : "/"}`));
+  if (x.started !== x.cwd && under(x.started)) return true; // its Claude is elsewhere for now, and can come back
   const p = projectOf(x);
   if (!p && !unread) return false;
-  return p ? p.root === root : x.cwd === root || x.cwd.startsWith(`${root.replace(/[\\/]$/, "")}${root.includes("\\") ? "\\" : "/"}`);
+  return p ? p.root === root : under(x.cwd);
 });
 
 /** The title bar's part: does what the others ask for. `start` starts a session. */
@@ -151,7 +154,8 @@ const BUTTONS = [["github", "GitHub"], ["pr", "PR and its status"], ["review", "
 
 /** Reads every card's project into shared state, or only the card `one`. Whether it did: not when it was overtaken. */
 async function refresh(sessions, one = null) {
-  const cards = [...new Map((one ? [one] : sessions()).filter(here).map((s) => [keyOf(s), s])).values()];
+  const opened = shared(OPENED);
+  const cards = [...new Map((one ? [one] : [...sessions(), ...(opened ? [{ cwd: opened.cwd, space: { machine: opened.machine } }] : [])]).filter(here).map((s) => [keyOf(s), s])).values()];
   const done = shared(DONE) ?? 0;
   const list = cards.length ? JSON.parse(await kanbarn(["project", "cards", JSON.stringify(cards.map((s) => ({ dir: s.cwd, machine: s.space.machine ?? null }))), "--json"], 30_000)) : [];
   if ((shared(DONE) ?? 0) !== done) return false; // overtaken: whatever was done reads them again itself
@@ -207,11 +211,25 @@ export function endNote(s, sessions) {
 
 /** The question a command asks before it runs, from a card or its menu. */
 function openConfirm(s, a) {
-  openOverlay({ mod: "kanbarn", kind: "dialog", width: 440, props: { part: "project-run", tab: s.id, action: a.name } });
+  openFor(s, 440, { part: "project-run", action: a.name });
 }
 
 export function openProject(s) {
-  openOverlay({ mod: "kanbarn", kind: "dialog", width: 620, props: { part: "project", tab: s.id } });
+  openFor(s, 620, { part: "project" });
+}
+
+// A dialog stays on the folder it was opened for: a card follows Claude to another one, and what's shown, typed or
+// agreed to mustn't end up there.
+function openFor(s, width, what) {
+  setShared(OPENED, { cwd: s.cwd, machine: s.space.machine ?? null });
+  openOverlay({ mod: "kanbarn", kind: "dialog", width, props: { ...what, tab: s.id, dir: s.cwd } });
+}
+
+/** The card a dialog was opened from, in the folder it was in then. */
+export function dialogCard(sessions) {
+  const { tab, dir } = props() ?? {};
+  const s = sessions().find((x) => x.id === tab);
+  return s && dir ? { ...s, cwd: dir } : s;
 }
 
 /** Stops a checkout's dev server as its last session ends; nothing else on the board would show it. */
@@ -374,7 +392,7 @@ export function initProject(view, cx, sessions, { beside, agents }) {
   view.projectOutput = [];
   view.projectOutputs = {};
   view.projectChanged = false;
-  const card = () => sessions().find((x) => x.id === props()?.tab); // looked up each time: its folder can change
+  const card = () => dialogCard(sessions);
   followProjects(view, cx, sessions, { one: card });
   view.assistants = null;
   view.projectWaits = null; // {id, done} for what this dialog asked for last
@@ -471,7 +489,7 @@ function save(view, cx, s) {
 export function projectDialog(view, ui) {
   const t = theme();
   const pr = props() ?? {};
-  const s = ui.sessions().find((x) => x.id === pr.tab);
+  const s = dialogCard(ui.sessions);
   const p = s && projectOf(s);
   const close = () => closeOverlay(pr.overlay);
   const note = (text, color = t.muted) => div().text_size(12).text_color(color).child(text);
@@ -618,7 +636,7 @@ function question(ui, a, no, yes) {
 export function confirmDialog(view, ui) {
   const t = theme();
   const pr = props() ?? {};
-  const s = ui.sessions().find((x) => x.id === pr.tab);
+  const s = dialogCard(ui.sessions);
   const a = s && offered(s).find((x) => x.name === pr.action && x.approved && x.confirm && !isLive(x));
   const close = () => closeOverlay(pr.overlay);
   return v_flex().id("project-run").track_focus(view.handle)
