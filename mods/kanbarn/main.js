@@ -63,6 +63,8 @@ const NOTES = "kanbarn.notes"; // terminal -> {msg, shell}: what its agent said 
 const FOLDERS_MS = 10_000;
 const QUIET_READ_MS = 30_000;
 const QUIET_TOLD = "kanbarn.quietTold"; // terminal -> the last write it was already notified about
+const PRESSED = "30"; // how strongly a pressed button is tinted with the text color
+const LIT_MS = 600; // a card's button stays lit this long after a click: what it opens can take a moment
 const PR_COLORS = { OPEN: "#53cf91", DRAFT: "#8a898e", MERGED: "#a690e8", CLOSED: "#e0707f" };
 const PR_COLORS_LIGHT = { OPEN: "#1a7f37", DRAFT: "#59636e", MERGED: "#8250df", CLOSED: "#cf222e" };
 const isLight = (color) => /^#[0-9a-f]{6}/i.test(color ?? "") && [1, 3, 5].reduce((n, i) => n + parseInt(color.slice(i, i + 2), 16), 0) > 382;
@@ -586,7 +588,7 @@ export default class Kanbarn extends View {
   more(id, action) {
     const t = theme();
     return div().id(id).flex_none().px(6).rounded(4).text_size(14).text_color(t.muted)
-      .hover((st) => st.bg(t.raised).text_color(t.foreground))
+      .hover((st) => st.bg(t.raised).text_color(t.foreground)).active((st) => st.bg(tint(t.foreground, PRESSED)))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); action(); })
       .child("⋯");
@@ -626,7 +628,7 @@ export default class Kanbarn extends View {
         .child(this.more(`lane-more-${l.id}`, () => openOverlay({ mod: MOD, kind: "popup", width: 240, height: 8 * 30 + 24, props: { part: "lane", lane: l.id } }))));
     const add = v_flex().id("lane-add").w(180).flex_none().h_full().px(10).pt(12)
       .child(div().id("lane-add-btn").px(8).py(5).rounded(6).text_size(12.5).text_color(t.muted).cursor_pointer()
-        .hover((st) => st.bg(t.hover).text_color(t.foreground))
+        .hover((st) => st.bg(t.hover).text_color(t.foreground)).active((st) => st.bg(tint(t.foreground, PRESSED)))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { cx.stop_propagation(); addLane(); })
         .child("+ Add lane"));
@@ -704,20 +706,30 @@ export default class Kanbarn extends View {
       .when(Boolean(s.space.machine), (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.raised).text_size(10.5).text_color(t.accent).child(isSandbox(s.space.machine) ? "⬢ sandbox" : `⬢ ${s.space.machine}`)))
       .when(Boolean(name), (el) => el.child(mono(div()).id(`path-${s.id}`).flex_shrink_0().max_w(s.branch ? 120 : 240).truncate().text_color(t.muted)
         .tooltip(s.space.machine ? path : `${path}\n${window()?.platform === "macos" ? "Show in Finder" : "Open the folder"}`)
-        .when(!s.space.machine, (el) => el.cursor_pointer().hover((st) => st.text_color(t.foreground))
+        .when(!s.space.machine, (el) => el.cursor_pointer().hover((st) => st.text_color(t.foreground)).active((st) => st.opacity(0.6))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => { cx.stop_propagation(); reveal(s.cwd); }))
         .child(name)))
       .when(Boolean(s.branch), (el) => el.child(mono(div()).id(`branch-${s.id}`).min_w(0).truncate().text_color(t.dim).tooltip(s.branch).child(`⎇ ${s.branch}`)));
   }
 
+  // Keeps a clicked button lit for a moment, so that a quick click shows too.
+  light(id, cx) {
+    this.lit = id;
+    const n = this.litCount = (this.litCount ?? 0) + 1;
+    cx.notify();
+    cx.timer.after(LIT_MS, (cx) => { if (this.litCount === n) { this.lit = null; cx.notify(); } });
+  }
+
   // A small button on a card. It swallows the press, so it neither opens the card nor starts a drag.
   action(id, children, run, tip) {
     const t = theme();
+    const pressed = (el) => el.bg(tint(t.foreground, PRESSED)).text_color(t.foreground);
     return h_flex().id(id).flex_none().h(22).px(6).gap(4).rounded(6).items_center()
-      .text_size(11.5).text_color(t.muted).cursor_pointer().hover((st) => st.bg(t.raised).text_color(t.foreground))
+      .text_size(11.5).text_color(t.muted).cursor_pointer().when(this.lit !== id, (el) => el.hover((st) => st.bg(t.raised).text_color(t.foreground)))
+      .active(pressed).when(this.lit === id, pressed)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { cx.stop_propagation(); run(cx); })
+      .on_click((_e, cx) => { cx.stop_propagation(); this.light(id, cx); run(cx); })
       .when(Boolean(tip), (el) => el.tooltip(tip))
       .children(children);
   }
@@ -746,10 +758,11 @@ export default class Kanbarn extends View {
     const { pr } = this.onGithub(s);
     if (!pr || !shows(s, "pr")) return null;
     const color = (isLight(theme().surface) ? PR_COLORS_LIGHT : PR_COLORS)[pr.state] ?? theme().dim;
-    return h_flex().id(`pr-${s.id}`).flex_none().h(19).px(7).gap(5).rounded(10).items_center().bg(tint(color, "1c")).cursor_pointer().hover((st) => st.bg(tint(color, "38")))
+    return h_flex().id(`pr-${s.id}`).flex_none().h(19).px(7).gap(5).rounded(10).items_center().bg(tint(color, this.lit === `pr-${s.id}` ? "60" : "1c")).cursor_pointer()
+      .when(this.lit !== `pr-${s.id}`, (el) => el.hover((st) => st.bg(tint(color, "38")))).active((st) => st.bg(tint(color, "60")))
       .tooltip(pr.title ? `${pr.title}: open the PR on GitHub` : "Open the PR on GitHub")
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { cx.stop_propagation(); openUrl(pr.url); })
+      .on_click((_e, cx) => { cx.stop_propagation(); this.light(`pr-${s.id}`, cx); openUrl(pr.url); })
       .child(div().text_size(11).text_color(color).child(`#${pr.number} ${pr.state.toLowerCase()}`));
   }
 
@@ -772,7 +785,7 @@ export default class Kanbarn extends View {
     const small = compact();
     return v_flex().id(`card-${s.id}`).w_full().flex_none().gap(7).px(12).py(10).rounded(10)
       .bg(t.surface).border(1).border_color(isOpen ? t.accent : needs ? tint(t.blocked, "99") : t.border)
-      .cursor_pointer().hover((st) => st.bg(t.hover))
+      .cursor_pointer().hover((st) => st.bg(t.hover)).active((st) => st.bg(t.raised))
       .when(lifted, (el) => el.opacity(0.45))
       .when(marker, (el) => el.border_t(2).border_color(t.accent))
       .on_mouse_down("left", (e, cx) => {
@@ -819,7 +832,7 @@ export default class Kanbarn extends View {
     const done = () => closeOverlay(p.overlay);
     if (!s) return div().p(10).text_size(12).text_color(t.dim).child("This session has ended.");
     const item = (id, label, action, danger) => div().id(id).w_full().px(10).py(6).rounded(6).text_size(12.5)
-      .text_color(danger ? t.ansi1 : t.foreground).cursor_pointer().hover((st) => st.bg(t.hover))
+      .text_color(danger ? t.ansi1 : t.foreground).cursor_pointer().hover((st) => st.bg(t.hover)).active((st) => st.bg(tint(t.foreground, PRESSED)))
       .on_click((_e, cx) => action(cx)).child(label);
     const sep = () => div().h(1).my(4).mx(6).bg(t.border);
     const current = laneOf(s);
@@ -859,7 +872,7 @@ export default class Kanbarn extends View {
     const done = () => closeOverlay(p.overlay);
     if (!l) return div().p(10).text_size(12).text_color(t.dim).child("This lane is gone.");
     const item = (id, label, action, danger) => div().id(id).w_full().px(10).py(6).rounded(6).text_size(12.5)
-      .text_color(danger ? t.ansi1 : t.foreground).cursor_pointer().hover((st) => st.bg(t.hover))
+      .text_color(danger ? t.ansi1 : t.foreground).cursor_pointer().hover((st) => st.bg(t.hover)).active((st) => st.bg(tint(t.foreground, PRESSED)))
       .on_click((_e, cx) => action(cx)).child(label);
     const sep = () => div().h(1).my(4).mx(6).bg(t.border);
     const swap = (j) => { const next = [...ls]; [next[i], next[j]] = [next[j], next[i]]; setLanes(next); };
@@ -991,7 +1004,7 @@ export default class Kanbarn extends View {
     return h_flex().id(id).flex_none().h(28).px(12).items_center().rounded(7).border(1)
       .border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
       .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
-      .hover((st) => st.opacity(0.88))
+      .hover((st) => st.opacity(0.88)).active((st) => st.opacity(0.6))
       .on_click((_e, cx) => { cx.stop_propagation(); action(cx); })
       .child(label);
   }
@@ -1279,7 +1292,7 @@ export default class Kanbarn extends View {
     if (!hits.length) return box.child(div().p(6).text_size(11.5).text_color(t.dim).child("None of your repos match; any owner/name or link still works."));
     return box.children(hits.map((r) => {
       const [owner] = r.name.split("/");
-      return h_flex().id(`repo-${r.name}`).gap(8).px(8).py(5).rounded(6).items_center().cursor_pointer().hover((st) => st.bg(t.hover))
+      return h_flex().id(`repo-${r.name}`).gap(8).px(8).py(5).rounded(6).items_center().cursor_pointer().hover((st) => st.bg(t.hover)).active((st) => st.opacity(0.6))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { this.repo.set_value(r.name); this.repoOpen = false; this.recheck(cx); })
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(repoName(r.name)))
@@ -1299,7 +1312,7 @@ export default class Kanbarn extends View {
       .when(Boolean(c.suggest), (el) => el.child(h_flex().gap(6).items_center()
         .child(div().text_size(11.5).text_color(t.dim).child("Use"))
         .child(div().id("use-suggest").px(6).rounded(4).bg(t.raised).font_family("JetBrains Mono").text_size(11).text_color(t.accent).cursor_pointer()
-          .hover((st) => st.opacity(0.8))
+          .hover((st) => st.opacity(0.8)).active((st) => st.opacity(0.6))
           .on_click((_e, cx) => { this.folder.set_value(tildify(c.suggest)); this.recheck(cx); })
           .child(tildify(c.suggest)))
         .child(div().text_size(11.5).text_color(t.dim).child("instead?"))))
