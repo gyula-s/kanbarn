@@ -81,6 +81,12 @@ function dur(ms) {
   return h < 24 ? `${h}h ${String(m % 60).padStart(2, "0")}m` : `${Math.floor(h / 24)}d`;
 }
 
+// Stopped, seen or not: Herdr calls a finished agent "idle" once you've looked at it, but it still waits for its next
+// instruction.
+const yourTurn = (s) => Boolean(s.agent) && (s.status === "done" || s.status === "idle");
+// When its agent last changed state (looking at it doesn't count), or null.
+const changedAt = (s) => s.agent?.since ?? s.tab.changed_at ?? null;
+
 // What a blocked agent asks: the lowest line on its screen that reads as a question.
 async function question(address) {
   const r = await exec("hc", ["read", address]);
@@ -617,16 +623,18 @@ export default class Kanbarn extends View {
 
   activity(s) {
     const t = theme();
+    const at = changedAt(s);
+    const line = (...parts) => parts.filter(Boolean).join(" · ");
+    const time = at ? dur(this.now - at) : "";
     if (s.status === "blocked") {
-      const q = this.asks[s.agent?.address];
-      return div().text_size(12).text_color(t.blocked).truncate().child(q ? `Needs you · ${q}` : "Needs you");
+      return div().text_size(12).text_color(t.blocked).truncate().child(line("Needs you", time, this.asks[s.agent?.address]));
     }
     if (s.status === "working") {
       const since = s.tab.working_since;
       return h_flex().gap(6).items_center().child(spinner(11, t.working))
-        .child(div().text_size(12).text_color(t.muted).child(since ? `Working · ${dur(this.now - since)}` : "Working"));
+        .child(div().text_size(12).text_color(t.muted).child(line("Working", since && dur(this.now - since))));
     }
-    if (s.status === "done") return div().text_size(12).text_color(t.done).child("Finished");
+    if (yourTurn(s)) return div().text_size(12).text_color(t.done).truncate().child(line(s.status === "done" && "Finished", "Your turn", time));
     if (!s.agent) return div().text_size(12).text_color(t.dim).child(s.program?.shell ? "No agent · shell open" : s.program?.name ?? "");
     return null;
   }
@@ -686,7 +694,7 @@ export default class Kanbarn extends View {
     const d = this.drag;
     const lifted = d?.moved && d.id === s.id;
     const marker = d?.moved && lane && d.lane === lane && d.before === s.id && d.id !== s.id;
-    const color = { working: t.working, blocked: t.blocked, done: t.done, idle: t.idle }[s.status] ?? t.dim;
+    const color = { working: t.working, blocked: t.blocked, done: t.done, idle: t.done }[s.status] ?? t.dim;
     const dot = s.status === "blocked"
       ? div().w(8).h(8).flex_none().rounded(4).bg(color).loop("opacity", { from: 0.35, to: 1, period: 1200 })
       : div().w(8).h(8).flex_none().rounded(4).when(Boolean(s.agent), (el) => el.bg(color)).when(!s.agent, (el) => el.border(1).border_color(t.dim));
@@ -818,6 +826,7 @@ export default class Kanbarn extends View {
     const list = sessions();
     const needs = list.filter((s) => s.status === "blocked").length;
     const working = list.filter((s) => s.status === "working").length;
+    const turns = list.filter(yourTurn).length;
     const mac = window()?.platform === "macos";
     const noDrag = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
     return h_flex().id("top").size_full().bg(t.chrome).border_b(1).border_color(t.border).items_center().gap(14)
@@ -827,6 +836,9 @@ export default class Kanbarn extends View {
         .when(needs > 0, (el) => el.child(h_flex().gap(5).items_center()
           .child(div().w(7).h(7).rounded(4).bg(t.blocked))
           .child(div().text_size(12).text_color(t.blocked).child(`${needs} need${needs === 1 ? "s" : ""} you`))))
+        .when(turns > 0, (el) => el.child(h_flex().gap(5).items_center()
+          .child(div().w(7).h(7).rounded(4).bg(t.done))
+          .child(div().text_size(12).text_color(t.done).child(`${turns} your turn`))))
         .when(working > 0, (el) => el.child(h_flex().gap(5).items_center()
           .child(spinner(10, t.working))
           .child(div().text_size(12).text_color(t.muted).child(`${working} working`)))))
