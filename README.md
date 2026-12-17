@@ -102,6 +102,9 @@ When you want more:
 - **Needs you:** a card whose agent is waiting on you pulses, and shows the question on its screen and for how long.
 - **Your turn:** an agent that has stopped waits for its next instruction, and its card says for how long. Looking at it
   doesn't clear that; only giving it more to do does. The title bar counts these.
+- **Gone quiet:** when a working Claude has written nothing to its session's log for 5 minutes, its card says so, with
+  the tool it's waiting for, and you get a notification. It may be stuck, or running something long. Not for Codex or
+  sandboxes yet.
 
 ### Options
 
