@@ -46,7 +46,8 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   (640px), Routines and Health dialogs (680px), all in `popover`.
 - **A card's project buttons**, after VS Code, from its repo's `.kanbarn.yml`: "▶ Start" (or a `working` dot and "Stop",
   or "Starting…"), "Server failed (1)" in `ansi1` after a crash, then up to three links ("Web ↗", `dim` while they can't
-  open) and "+N". A mistake in the file is an 11px `ansi1` line under the activity line, with its line number.
+  open) and "+N". Then up to three of its commands and "+N": a mono mark (">_" `muted`, "●" `working`, "✓" `done`, "✗" `ansi1`), the
+  name, and how long it has run ("12m") or "failed". A mistake in the file is an 11px `ansi1` line under the activity line, with its line number.
 - **A card's routine**: under the activity line, 11px, truncated: "⏱ <name> · next <when>" in `muted` ("14:00",
   "tomorrow 07:00", "Mon 07:00"), "Routine waiting · <why>" in `blocked`, "Routine paused · <name>", or in `ansi1`
   "Routine broken" or when its last run failed; "+N" when the card has more than one. The tooltip has its schedule
@@ -62,8 +63,8 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   `hover`; the card under the pointer gets a 2px `accent` top border where the card will land. Releasing in a lane
   places the card above that card, or at the lane's end. A drag never counts as a click.
 - **Card menu** (right-click or ⋯): Open, Rename… (Herdr's `prompt` mod running `tab.rename`), Open in VS Code,
-  "Add a routine…" (or "Edit routine…" when it has one: the Routines dialog opened on this card's form), Project settings…, Move to
-  <each other lane>, End session… (a second click confirms; `tab.close` with `confirmed`).
+  "Add a routine…" (or "Edit routine…" when it has one: the Routines dialog opened on this card's form), Project settings…, each of the project's commands (up to eight), Move to
+  <each other lane>, End session… (a second click confirms, after saying what becomes of a command that runs; `tab.close` with `confirmed`).
 - **Lane menu** (⋯): Rename… (the name becomes an input in the header: Enter or clicking away saves, Esc cancels;
   double-clicking the name does the same), Move left/right, Add a lane after this, Start new sessions here, Delete
   lane… (second click confirms and says where its cards go: the lane before, or after for the first).
@@ -104,10 +105,10 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   the list (or closes, when it was opened from a card).
 - **Project settings** opens for the card's checkout: the file, its branch and "not committed yet" in mono `dim`; a
   `surface` box for the dev server with a switch, **Edit**, the command, Start or Stop, its links, and its last 12 lines
-  of output; a second box, *Buttons on cards*, with *Default (shown)* / *Show* / *Hide* for each of GitHub, PR, Review and VS Code; then **Set up with Claude** (or Codex; a new session beside the card, on a prompt that describes the file), **Open
+  of output; a box *Commands* with **Add**, and per command its state and time, **Edit**, **Run** (*Allow and run*, *Run again*) or **Stop** (**Force stop** after a minute), and its last output; a box *Buttons on cards*, with *Default (shown)* / *Show* / *Hide* for each of GitHub, PR, Review and VS Code; then **Set up with Claude** (or Codex; a new session beside the card, on a prompt that describes the file), **Open
   file** and **Done**. A command not allowed yet is in a `blocked` border with **Allow and start**; a card's Start opens
   the dialog then. With the repo's server running in another checkout, a card's Start asks for a second press ("Stop it
-  in <card>, start here"). **Edit** is a form: the command, and a name and address per link. Ending a checkout's last
+  in <card>, start here"). **Edit** is a form: the command, and a name and address per link; a command's has its name, the command, what to ask before it runs, and *Also in sandboxes*. A command with `confirm` asks in a 440px dialog (Cancel, **Run it**) on every press. Ending a checkout's last
   session stops its dev server.
 - **Health** opens a dialog of checks grouped Kanbarn, Herdr, Tools, Sandboxes, Routines: a mark (✓ `done`, ! `blocked`,
   ✗ `ansi1`, – `dim`), the title and detail, and under a problem its advice in `muted` text and the command that fixes
@@ -137,22 +138,22 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   900px), which holds block `panel` (44px) and block `work` (`{tab: "active", pane: {...}}`).
 - **One mod**, `mods/kanbarn` (`mod.json`: `place: none` and a `link_handlers` rule for GitHub PR links), drawing
   every part from `props().part`: `top`, `board`, `panel` in the layout; `menu`, `lane` as popups; `new`, `signins`,
-  `routines`, `health` and `project` as dialogs. `repos.js` holds the GitHub repo listing and folder checks, `local.js` starts and calls Kanbarn's server, `signins.js` is the sign-ins panel,
+  `routines`, `health`, `project` and `project-run` (a command's question) as dialogs. `repos.js` holds the GitHub repo listing and folder checks, `local.js` starts and calls Kanbarn's server, `signins.js` is the sign-ins panel,
   `routines.js` the Routines dialog, schedule fields and card line, `doctor.js` the health chip and dialog, `project.js` the project buttons and dialog,
   `link.js` handles PR links, `spinner.svg` is the spinner. The installer writes `kanbarn.json` (`{root}`: the
   checkout) beside them.
 - **Server** `server/` (Node, Express): the reviewer pages and API behind a cookie, `/broker/*` behind per-sandbox
   keys, `/api/health`, the routines' scheduler (a pass every 20s), and the `kanbarn` command (`serve`, `url`,
   `usage`, `status`, `login`, `signin(s)`, `sandbox create|ls|router|rm`, `doctor [--quick]`, `fix update|install|server|status`,
-  `routines ls|add|edit|rm|run|when`, `project show|cards|look|start|stop|output|turn|set-run|set-card`). `project-file.js` reads and
+  `routines ls|add|edit|rm|run|when`, `project show|cards|look|start|stop|output|turn|set-run|set-card|run|halt|watched|set-action|rm-action`). `project-file.js` reads and
   edits `.kanbarn.yml` (the `yaml` package gives positions; edits replace only that text), and `project.js` keeps the
-  allowed commands and runs dev servers as `hc` terminals named `kbdev-<hash of machine and root>`. In `~/.kanbarn`, `approvals/` has a file for each allowed
-  command, `servers/` what each dev server was started for (`{repo, root, git}`), and `sandbox-folders` a line for every folder a sandbox ever had (`{dir, ino}`). Routines are files in `~/.kanbarn/routines`, with `.state.json` and
+  allowed commands and runs dev servers as `hc` terminals named `kbdev-<hash of machine and root>`, and the other commands as `kbact-<hash of machine, root and name>`. In `~/.kanbarn`, `approvals/` has a file for each allowed
+  command, `servers/` what each dev server was started for (`{repo, root, git}`), `actions/` what each other command's terminal is (`{machine, root, name, command, at, stopping}`), and `sandbox-folders` a line for every folder a sandbox ever had (`{dir, ino}`). Routines are files in `~/.kanbarn/routines`, with `.state.json` and
   `.runs.jsonl` beside them.
 - **State** in `shared()`: `kanbarn.lanes` `[{id, name}]`, `kanbarn.newLane`, `kanbarn.cards` (tab → lane),
   `kanbarn.order` (tab ids top to bottom), `kanbarn.open`, `kanbarn.editLane`,
   `kanbarn.lastFolder`, `kanbarn.full` (`{px}` while full screen), `kanbarn.repos` (`{at, login, list}`, 10 minutes),
-  `kanbarn.routines` (the routine list the board reads), `kanbarn.health` (`{checks, at}`), `kanbarn.projects` (`"machine|folder"` → what `project cards` said), `kanbarn.projectWork` (what cards and dialogs ask for: the title bar does it, one thing at a time in each checkout), `kanbarn.projectBusy` (`"machine|root"` → what's under way there), `kanbarn.projectHeard` (job → its error or null, until its dialog has read it), `kanbarn.projectDone` (a count of jobs done; a read that began before the last one is dropped), `kanbarn.fix` (`{state, what, names, error}`).
+  `kanbarn.routines` (the routine list the board reads), `kanbarn.health` (`{checks, at}`), `kanbarn.projects` (`"machine|folder"` → what `project cards` said), `kanbarn.projectWork` (what cards and dialogs ask for: the title bar does it, one thing at a time in each checkout), `kanbarn.projectBusy` (`"machine|root"` → what's under way there), `kanbarn.projectHeard` (job → its error or null, until its dialog has read it), `kanbarn.projectDone` (a count of jobs done; a read that began before the last one is dropped), `kanbarn.projectWatched` (terminal → `{name, project}` of each command whose end the title bar has still to tell), `kanbarn.fix` (`{state, what, names, error}`).
 - **herdr**: `spaces`, `agents`, `panes`, `layout`, `layoutOptions`, `theme`, `shared`/`setShared`, `run`
   (`space.select`, `tab.select`, `layout.show`/`hide`, `pane.focus`, `tab.close`, `space.close`),
   `openOverlay`/`closeOverlay`, `exec`, `knownAgents`, `pickFolder`, `setAgentOrder`, `notify`,
@@ -161,7 +162,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   user/repos` (paginated), `gh repo view`, `gh repo clone`, `git rev-parse`/`remote get-url`, `ls -A` (`dir /b` on
   Windows), `hc read <terminal>` for blocked agents, `node server/bin/kanbarn.js usage --json` every minute (it reads the endpoints at most every 5 minutes, 10 after a 429, keeping the answer in `~/.kanbarn/usage.json`),
   `hc machine ls` and `kanbarn sandbox ls` every minute, `kanbarn routines --json` every 30s from the board (every 2
-  minutes while there are none), `kanbarn project cards` every 10s (for its own card, and `project look`, every 3s while Project settings is open), which run `hc ls --all --json`, `hc run|read|kill|rm` for dev servers, and `git config --get remote.origin.url` and `git cat-file` (with fetching off) in the checkout, `code` (then `open -t`, `xdg-open` or `explorer`) for Open file, `kanbarn doctor --json` 4s after the title bar opens and then `--quick` every 10
+  minutes while there are none), `kanbarn project cards` every 10s (for its own card, and `project look`, every 3s while Project settings is open), which run `hc ls --all --json`, `hc run|read|kill|rm` for dev servers and commands (`hc keys <t> ctrl+c` to stop a command, `hc get` for when it ended; `kanbarn project watched` every 5s while one runs), and `git config --get remote.origin.url` and `git cat-file` (with fetching off) in the checkout, `code` (then `open -t`, `xdg-open` or `explorer`) for Open file, `kanbarn doctor --json` 4s after the title bar opens and then `--quick` every 10
   minutes (in full every hour), `git fetch origin main` in Kanbarn's checkout with each full check, `kanbarn fix status` every second while a fix runs, `kanbarn routines when` as a schedule is typed, `herdr-app do space.new|tab.new`, `git remote get-url origin` per folder (every 5 minutes; 200 kept), `code -n`, `open`/`xdg-open`/`rundll32 url.dll`
   for links and `open`/`xdg-open`/`explorer` for folders.
 
@@ -181,6 +182,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 - The repo checks run on this machine only, not on a sandbox machine.
 - Herdr ends everything a dialog or menu started when it closes, also what was spawned without an owner. What has to
   finish (starting a dev server, saving) goes through `kanbarn.projectWork`, which the title bar does.
+- `hc kill` is a hangup and, a second later, a kill. A program that has to clean up gets Ctrl+C (`hc keys`) instead, once.
 - Mods have no `setTimeout` or `fetch`: wait on the server with `hc wait --output`, and talk to it through the
   `kanbarn` command. A wait only sees output printed after it starts, so read the screen first.
 

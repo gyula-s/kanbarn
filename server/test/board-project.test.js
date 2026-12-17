@@ -17,14 +17,15 @@ export const InputState = { new: ({ value }) => ({ value: () => value, set_value
 module('herdr', `export const S = {}, said = [];
 export const shared = (k) => S[k] ?? null, setShared = (k, v) => { S[k] = v === null ? null : JSON.parse(JSON.stringify(v)); };
 export const notify = (n) => said.push(n), checking = () => false, props = () => ({ tab: 'A', overlay: 'o' });
-export const closeOverlay = () => {}, openOverlay = () => {}, exec = async () => ({ code: 0 }), layoutOptions = () => ({}), theme = () => ({}), window = () => ({});`);
+export const opened = [];
+export const closeOverlay = () => {}, openOverlay = (o) => opened.push(o.props), exec = async () => ({ code: 0 }), layoutOptions = () => ({}), theme = () => ({}), window = () => ({});`);
 put('local.js', `export const H = {}; export const kanbarn = (args) => H.kanbarn(args), isSandbox = (m) => /^sbx-/.test(m ?? ''), openUrl = () => {};`);
 const source = path.join(import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname), '../../mods/kanbarn/project.js');
 // With a way in to the form, which only buttons open.
 put('project.js', `${fs.readFileSync(source, 'utf8')}\nexport { openForm, save };\n`);
 
 const load = (p) => import(pathToFileURL(path.join(TMP, p)).href);
-const { S, said } = await load('node_modules/herdr/index.js');
+const { S, said, opened } = await load('node_modules/herdr/index.js');
 const { H } = await load('local.js');
 const B = await load('project.js');
 
@@ -34,21 +35,23 @@ const cx = {
   timer: { every: (ms, f) => timers.push(setInterval(() => f(cx), ms)), after: (ms, f) => timers.push(setTimeout(() => f(cx), ms)) },
   spawn: (f) => f(cx), sleep: wait, notify() {}, focus_handle: () => null,
 };
-let list, on, calls, slow, fail;
+let list, on, calls, slow, fail, acts, ended;
 const sessions = () => list;
 const session = (id, cwd, machine = null) => ({ id, cwd, name: id, space: { id: `s${id}`, machine, tabs: [{ id }] } });
 H.kanbarn = async ([, word, ...a]) => {
   if (word === 'cards') {
     const was = new Set(on);
     await wait(slow.cards ?? 5);
-    return JSON.stringify(JSON.parse(a[0]).map(({ dir }) => ({ root: dir, card: null, run: null, server: { state: was.has(dir) ? 'running' : 'stopped' } })));
+    return JSON.stringify(JSON.parse(a[0]).map(({ dir }) => ({ root: dir, card: null, run: null, scope: 'r', actions: acts[dir] ? { list: acts[dir], error: null } : null, server: { state: was.has(dir) ? 'running' : 'stopped' } })));
   }
+  if (word === 'watched') return JSON.stringify(Object.fromEntries(JSON.parse(a[0]).map((n) => [n, ended[n] ?? { state: 'running' }])));
   if (word === 'look') { calls.push(`look ${a[1]}`); return '{"output":[],"changed":false}'; }
   const dir = a[a.indexOf('--dir') + 1];
   calls.push(`${word} ${dir}`);
   H.last = a;
   await wait(slow[word] ?? 5);
   if (fail === word) throw new Error('it broke');
+  if (word === 'run') return JSON.stringify({ watch: `kbact-${a[0]}`, name: a[0] });
   if (word === 'start') on.add(dir);
   if (word === 'stop') on.delete(dir);
   return '{}';
@@ -56,12 +59,13 @@ H.kanbarn = async ([, word, ...a]) => {
 const until = async (f) => { for (let i = 0; i < 600 && !f(); i++) await wait(20); assert.ok(f(), 'it never happened'); };
 const quiet = () => until(() => !Object.keys(S['kanbarn.projectBusy'] ?? {}).length && !S['kanbarn.projectWork']?.length);
 
-async function board(cards, running = []) {
+async function board(cards, running = [], commands = {}) {
+  acts = commands;
   for (const t of timers) clearTimeout(t);
   timers = [];
   Object.assign(S, Object.fromEntries(Object.keys(S).map((k) => [k, null])));
-  said.length = 0;
-  [list, on, calls, slow, fail] = [cards, new Set(running), [], {}, null];
+  said.length = opened.length = 0;
+  [list, on, calls, slow, fail, ended] = [cards, new Set(running), [], {}, null, {}];
   B.doProjectWork(cx, sessions, async () => {});
   const view = { part: 'board' };
   B.followProjects(view, cx, sessions);
@@ -177,4 +181,41 @@ test('the dialog follows its session to another folder, and Save says what the f
   B.save(view, cx, list[0]);
   await until(() => view.projectForm === null);
   assert.deepEqual(JSON.parse(H.last[0]), { command: 'y', links: [{ name: 'Web', url: 'http://localhost:1' }], was: { command: 'x', links: [{ name: 'Web', url: 'http://localhost:1' }] } });
+});
+
+const action = (name, more = {}) => ({ name, command: `do ${name}`, confirm: null, sandbox: true, here: true, approved: true, approval: 'id', state: 'idle', exit: null, ...more });
+
+test('a press in the menu runs a command, unless there is something to ask or see first', async () => {
+  const a = session('A', '/a');
+  const view = await board([a], [], { '/a': [action('go'), action('ask', { confirm: 'Sure?' }), action('new', { approved: false, confirm: 'Sure?' }), action('busy', { state: 'running' }), action('mac', { here: false })] });
+  const items = B.menuActions(view, a);
+  assert.deepEqual(items.map((i) => i.label), ['go', 'ask', 'new', 'busy: running…']);
+  for (const i of items.slice(1)) i.run(cx);
+  assert.deepEqual(opened.map((o) => [o.part, o.action]), [['project-run', 'ask'], ['project', undefined], ['project', undefined]]);
+  assert.equal(S['kanbarn.projectWork'] ?? null, null);
+  items[0].run(cx);
+  await quiet();
+  assert.deepEqual([calls, H.last.slice(0, 2)], [['run /a'], ['go', '--dir']]);
+});
+
+test('how a command ended is said once, also when its card has gone', async () => {
+  const a = session('A', '/a');
+  const view = await board([a], [], { '/a': [action('go')] });
+  B.menuActions(view, a)[0].run(cx);
+  await quiet();
+  list = [];
+  ended['kbact-go'] = { state: 'failed', exit: 2 };
+  await until(() => said.length);
+  assert.deepEqual([said[0].title, said[0].body, said[0].level], ['go failed (exit code 2)', 'A', 'error']);
+  await until(() => !Object.keys(S['kanbarn.projectWatched']).length);
+  assert.equal(said.length, 1);
+});
+
+test('ending a session says what becomes of its commands', async () => {
+  const [a, b, c, d] = [session('A', '/a'), session('B', '/a'), session('C', '/c', 'sbx-0'), session('D', '/d', 'sbx-0')];
+  await board([a, b, c, d], [], { '/a': [action('go', { state: 'running' })], '/c': [action('x', { state: 'stopping' }), action('y', { state: 'running' })] });
+  assert.deepEqual([a, c].map((s) => B.endNote(s, sessions)), [null, null]);
+  list = [a, d];
+  assert.equal(B.endNote(a, sessions), 'go keeps running');
+  assert.equal(B.endNote(d, sessions), '2 commands will be cut off, as the sandbox goes');
 });

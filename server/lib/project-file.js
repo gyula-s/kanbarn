@@ -7,8 +7,11 @@ import YAML from 'yaml';
 export const FILE_NAME = '.kanbarn.yml';
 const CARD_KEYS = ['github', 'pr', 'review', 'vscode']; // the buttons a card can have
 const RUN_KEYS = ['enabled', 'command', 'links'];
+const ACTION_KEYS = ['command', 'confirm', 'sandbox'];
 const MAX_COMMAND = 2000;
 const MAX_LINKS = 20;
+const MAX_ACTIONS = 20;
+const MAX_CONFIRM = 300;
 const MAX_WARNINGS = 10;
 // Control characters, and the invisible or direction-changing ones that make a command read as something it isn't.
 const HIDDEN = /(?![\t\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
@@ -27,6 +30,11 @@ const RUN_NOTE = `
 `;
 const CARD_NOTE = `
 # What this project's cards show. These win over Herdr's Settings > Look; one left out follows it.
+`;
+
+const ACTIONS_NOTE = `
+# Commands: a button each, for one that finishes, such as the tests or a release. With confirm: it asks that first, every
+# time. With sandbox: false it's only on this computer.
 `;
 
 const scalar = (v) => YAML.stringify(v, { lineWidth: 0 }).trimEnd();
@@ -72,10 +80,23 @@ function lineOfError(e, doc, text, lineOf) {
 }
 
 /** What's wrong with a command, or null. */
-export function commandProblem(v) {
-  if (typeof v !== 'string' || !v.trim()) return 'command needs the command that starts it, such as npm run dev';
+export function commandProblem(v, such = 'npm run dev') {
+  if (typeof v !== 'string' || !v.trim()) return `command needs the command that starts it, such as ${such}`;
   if (v.length > MAX_COMMAND) return `command is longer than ${MAX_COMMAND} characters: put it in a script`;
   if (HIDDEN.test(v) || BLANK.test(v)) return 'command has hidden characters in it';
+  return null;
+}
+
+/** What's wrong with an action ({name, command, confirm, sandbox}), or null. */
+export function actionProblem({ name, command, confirm = null, sandbox = true }) {
+  if (!String(name).trim()) return 'a command needs a name for its button';
+  if (String(name).length > 40 || HIDDEN.test(String(name).replace(JOINER, ''))) return 'a name is too long, or has hidden characters';
+  if (String(name).trim().startsWith('-')) return "a name can't start with a -"; // it would read as an option of `kanbarn project run`
+  const problem = commandProblem(command, 'npm test');
+  if (problem) return `${name}: ${problem}`;
+  if (confirm !== null && (typeof confirm !== 'string' || !confirm.trim())) return `${name}: confirm is the text to ask with, such as Uploads it to the store`;
+  if (confirm !== null && (confirm.length > MAX_CONFIRM || HIDDEN.test(confirm.replace(JOINER, '')))) return `${name}: confirm is too long, or has hidden characters`;
+  if (typeof sandbox !== 'boolean') return `${name}: sandbox is true or false`;
   return null;
 }
 
@@ -90,11 +111,11 @@ export function linkProblem(name, url) {
 }
 
 /**
- * The file's text as {error, warnings, run, card}. `error` is for a file that can't be read at all; a section with something
+ * The file's text as {error, warnings, run, actions, card}. `error` is for a file that can't be read at all; a section with something
  * wrong has its own `error` and the rest still works. Each is {line, message}.
  */
 export function parse(text) {
-  const out = { error: null, warnings: [], run: null, card: null };
+  const out = { error: null, warnings: [], run: null, actions: null, card: null };
   try { return readAll(text, out); } catch (e) {
     if (e instanceof RangeError) return { ...out, error: { line: null, message: TOO_DEEP } };
     throw e;
@@ -191,7 +212,35 @@ function readRun(doc, pair, lineOf, warnings) {
   return run;
 }
 
-const SECTIONS = { run: readRun, card: readCard };
+// The commands with a button: {list, error}. One with a mistake in it is left out, and the rest still work.
+function readActions(doc, pair, lineOf, warnings) {
+  const actions = { list: [], error: null };
+  const bad = (node, message) => { actions.error ??= { line: lineOf(node) ?? lineOf(pair.key), message: `actions: ${message}` }; };
+  const map = resolve(doc, pair.value);
+  if (map === null || (YAML.isScalar(map) && map.value === null)) return actions;
+  if (!YAML.isMap(map)) { bad(pair.key, 'needs names under it, each with a command'); return actions; }
+  if (map.items.length > MAX_ACTIONS) { bad(pair.key, `has more than ${MAX_ACTIONS} commands`); return actions; }
+  for (const { key, value } of map.items) {
+    const name = String(key?.value ?? '');
+    const of = resolve(doc, value);
+    if (!YAML.isMap(of)) { bad(key, `${shown(key)} needs a command: under it`); continue; }
+    const a = { name, command: null, confirm: null, sandbox: true };
+    for (const item of of.items) {
+      if (!ACTION_KEYS.includes(item.key?.value)) warnings.push({ line: lineOf(item.key), message: `${shown(item.key)} isn't a setting of a command (it has ${ACTION_KEYS.join(', ')})` });
+      else a[item.key.value] = resolve(doc, item.value)?.value ?? undefined; // written with nothing after it
+    }
+    if (of.items.some((i) => i.key?.value === 'confirm') && a.confirm === undefined) a.confirm = '';
+    if (a.sandbox === undefined) a.sandbox = '';
+    const problem = actionProblem(a);
+    const at = /: (confirm|sandbox|command) /.exec(problem ?? '')?.[1];
+    if (problem) bad((at && pairOf(of, at)?.key) || key, problem);
+    else if (actions.list.some((x) => x.name === name.trim())) bad(key, `has two commands called ${name.trim()}`);
+    else actions.list.push({ name: name.trim(), command: a.command.trim(), confirm: a.confirm?.trim() ?? null, sandbox: a.sandbox });
+  }
+  return actions;
+}
+
+const SECTIONS = { run: readRun, actions: readActions, card: readCard };
 
 // ---- changing it ------------------------------------------------------------------------------------------------
 
@@ -476,4 +525,57 @@ export function setCard(text, key, value) {
   if (pair) return checked(text, put(text, ['card'], key, value), (v) => { v.card = { ...v.card, [key]: value }; });
   const section = `${CARD_NOTE}${scalar({ card: { [key]: value } })}\n`;
   return checked(text, text.trim() ? insertLines(text, text.length, section) : HEADER + section, (v) => { v.card = { [key]: value }; });
+}
+
+// An action as it's written: only what isn't left out.
+const written = ({ command, confirm, sandbox }) => ({ command, ...(confirm !== null && { confirm }), ...(sandbox === false && { sandbox }) });
+const keyed = (map, name) => map.items.find((p) => String(p.key?.value ?? '').trim() === name) ?? null;
+
+/** Adds a command, or changes the one called `was`: {name, command, confirm: text or null, sandbox}. */
+export function setAction(text, was, { name = '', command = '', confirm = null, sandbox = true }) {
+  const want = { name: String(name).trim(), command: String(command).trim(), confirm: String(confirm ?? '').trim() || null, sandbox };
+  const problem = actionProblem(want);
+  if (problem) throw new Error(problem);
+  refuseBroken(text);
+  const now = parse(text).actions;
+  if (want.name !== was && now?.list.some((a) => a.name === want.name)) throw new Error(`There's a command called ${want.name} already`);
+  const { doc } = open(text);
+  const pair = YAML.isMap(doc.contents) ? pairOf(doc.contents, 'actions') : null;
+  if (was === null) {
+    const put1 = (v) => { v.actions = { ...v.actions, [want.name]: written(want) }; };
+    if (pair) return checked(text, put(text, ['actions'], want.name, written(want)), put1);
+    const section = `${ACTIONS_NOTE}${scalar({ actions: { [want.name]: written(want) } })}\n`;
+    return checked(text, text.trim() ? insertLines(text, text.length, section) : HEADER + section, put1);
+  }
+  const old = now?.list.find((a) => a.name === was);
+  if (!old || !YAML.isMap(pair?.value)) throw new Error(`There's no command called ${was} in ${FILE_NAME}`);
+  const key = String(keyed(pair.value, was).key.value); // as written, perhaps with spaces around it
+  let out = text;
+  for (const k of ACTION_KEYS) {
+    if (want[k] === old[k]) continue;
+    out = written(want)[k] === undefined ? drop(out, ['actions', key], k) : put(out, ['actions', key], k, want[k]);
+  }
+  if (want.name !== was) out = rename(out, ['actions'], key, want.name);
+  return checked(text, out, (v) => {
+    const a = { ...v.actions[key] };
+    for (const k of ACTION_KEYS) {
+      if (want[k] === old[k]) continue;
+      if (written(want)[k] === undefined) delete a[k]; else a[k] = want[k];
+    }
+    delete v.actions[key];
+    v.actions[want.name === was ? key : want.name] = a;
+  });
+}
+
+/** Takes a command out; the section, and the comment Kanbarn gave it, go with the last one. */
+export function removeAction(text, name) {
+  refuseBroken(text);
+  const { doc } = open(text);
+  const pair = YAML.isMap(doc.contents) ? pairOf(doc.contents, 'actions') : null;
+  const at = YAML.isMap(pair?.value) ? keyed(pair.value, name) : null;
+  if (!at) throw new Error(`There's no command called ${name} in ${FILE_NAME}`);
+  const key = String(at.key.value);
+  if (pair.value.items.length > 1 || pair.value.flow) return checked(text, drop(text, ['actions'], key), (v) => { delete v.actions[key]; });
+  if (hasNotes(text, pair)) return checked(text, drop(text, ['actions'], key), (v) => { v.actions = null; });
+  return checked(text, drop(text, [], 'actions').replace(ACTIONS_NOTE.replaceAll('\n', eolOf(text)), ''), (v) => { delete v.actions; });
 }

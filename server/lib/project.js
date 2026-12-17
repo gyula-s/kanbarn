@@ -1,13 +1,14 @@
 // What a project's .kanbarn.yml gives its cards: which checkout a card is in, whether its commands may run, and its dev
 // server. A repo's file can name any command, so none runs until the person has allowed that exact command for that
 // repo; a changed one has to be allowed again. The dev server is a herdr-core terminal named after its checkout, so
-// every card in that checkout shows the same one and it keeps running while the window is closed.
+// every card in that checkout shows the same one and it keeps running while the window is closed. So is each of its other
+// commands (actions), which end by themselves.
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { FILE_NAME, parse, setCard, setEnabled, setRun } from './project-file.js';
+import { FILE_NAME, parse, removeAction, setAction, setCard, setEnabled, setRun } from './project-file.js';
 import { DATA_DIR, childEnv } from './paths.js';
 import { urlPattern } from './router.js';
 import * as sandboxes from './sandboxes.js';
@@ -16,10 +17,12 @@ import * as sandboxes from './sandboxes.js';
 // checkout may be gone by the time that's asked).
 const APPROVALS = path.join(DATA_DIR, 'approvals');
 const SERVERS = path.join(DATA_DIR, 'servers');
+const ACTIONS = path.join(DATA_DIR, 'actions'); // what each command's terminal is for, and when it started and ended
 const MAX_FILE = 64 * 1024;
 const TAIL_LINES = 12;
 const PREFIX = 'kbdev-';
 const NAME = /^kbdev-[0-9a-f]{16}$/;
+const ACTION = /^kbact-[0-9a-f]{16}$/;
 
 const sha = (value) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
@@ -180,21 +183,22 @@ function scopeOf({ root, sandbox }, repo) {
 
 export const terminalName = (checkout) => PREFIX + sha([checkout.machine, checkout.root]).slice(0, 16);
 
-// Every dev server herdr-core has, here and in sandboxes, finished ones too. `away` has the machines it can't reach, whose
+// Every dev server herdr-core has, here and in sandboxes, finished ones too; `actions` has the other commands. `away` has the machines it can't reach, whose
 // terminals aren't in the list, and why.
 async function terminals() {
   const r = await cmd('hc', ['ls', '--all', '--json']);
   if (!r.ok) throw new Error(`Couldn't list terminals: ${r.stderr}`);
   const { terminals: all = [], machines = [] } = JSON.parse(r.stdout);
-  const list = all.filter((t) => NAME.test(t.name ?? ''))
+  const named = (pattern) => all.filter((t) => pattern.test(t.name ?? ''))
     .map((t) => ({ ...t, machine: t.address.includes('/') ? t.address.slice(0, t.address.lastIndexOf('/')) : null }));
-  return Object.assign(list, { away: new Map(machines.filter((m) => m.state === 'unreachable').map((m) => [m.name, `Couldn't reach its sandbox: ${m.why ?? 'no answer'}`])) });
+  return Object.assign(named(NAME), { actions: named(ACTION),  away: new Map(machines.filter((m) => m.state === 'unreachable').map((m) => [m.name, `Couldn't reach its sandbox: ${m.why ?? 'no answer'}`])) });
 }
 
-const own = (list, checkout) => {
-  const mine = list.filter((t) => t.name === terminalName(checkout) && t.machine === checkout.machine);
+const called = (list, name, machine) => {
+  const mine = list.filter((t) => t.name === name && t.machine === machine);
   return mine.find((t) => t.state === 'live') ?? mine.at(-1) ?? null;
 };
+const own = (list, checkout) => called(list, terminalName(checkout), checkout.machine);
 
 // What was kept about a dev server as it started: {repo, root, git}. Its terminal only knows the folder.
 function startedAs(t) {
@@ -236,24 +240,67 @@ function shell(command, sandbox) {
   return [os.userInfo().shell || process.env.SHELL || '/bin/sh', '-lc', command];
 }
 
+// ---- the other commands -----------------------------------------------------------------------------------------
+
+const actionName = (checkout, name) => `kbact-${sha([checkout.machine, checkout.root, name]).slice(0, 16)}`;
+const keptFile = (terminal) => path.join(ACTIONS, `${terminal}.json`);
+function kept(terminal) {
+  try { return JSON.parse(fs.readFileSync(keptFile(terminal), 'utf8')); } catch { return {}; }
+}
+function keep(terminal, what) {
+  fs.mkdirSync(ACTIONS, { recursive: true, mode: 0o700 });
+  writeAtomic(keptFile(terminal), JSON.stringify(what), 0o600);
+}
+
+// How a command is doing. One that was stopped may have cleaned up and ended with any code, so that's kept as it's asked.
+function stateOf(t, { at = null, stopping = null } = {}) {
+  if (!t) return { state: 'idle', exit: null, address: null, at: null, stopping: null };
+  const exit = t.exit_code ?? null;
+  const state = t.state === 'live' ? (stopping ? 'stopping' : 'running')
+    : stopping || t.reason === 'killed' ? 'stopped' : t.reason === 'exited' && exit === 0 ? 'done' : 'failed';
+  return { state, exit, address: t.address, at, stopping };
+}
+
+// The file's commands and how each is doing, and any still running that the file no longer has: those have to stay stoppable.
+function actionsOf(checkout, list, actions) {
+  const { machine, root } = checkout;
+  const unseen = !list || list.away.has(machine);
+  const all = (actions?.list ?? []).map((a) => {
+    const terminal = actionName(checkout, a.name);
+    const here = !machine || a.sandbox;
+    return { ...a, here, ...(unseen ? { ...stateOf(null), state: 'unknown' } : stateOf(called(list.actions, terminal, machine), kept(terminal))) };
+  });
+  const known = new Set(all.map((a) => actionName(checkout, a.name)));
+  for (const t of unseen ? [] : list.actions) {
+    if (t.state !== 'live' || t.machine !== machine || known.has(t.name)) continue;
+    const was = kept(t.name);
+    if (was.root === root && was.name) all.push({ name: was.name, command: was.command, confirm: null, sandbox: true, here: true, gone: true, ...stateOf(t, was) });
+  }
+  return actions || all.length ? { list: all, error: actions?.error ?? null } : null;
+}
+
 async function read(checkout, list) {
   const { root, machine, sandbox, folder } = checkout;
-  const base = { root, machine, folder, file: path.join(root, FILE_NAME), exists: false, error: null, warnings: [], run: null, card: null };
+  const base = { root, machine, folder, file: path.join(root, FILE_NAME), exists: false, error: null, warnings: [], run: null, actions: null, card: null };
   if (sandbox) Object.assign(base, { agent: sandbox.agent, argv: sandboxes.argvOf(sandbox) });
   // A server still running when its section has gone has to stay stoppable.
   const why = list?.away.get(machine);
   const t = list && own(list, checkout);
   const server = !list || why ? { state: 'unknown', exit: null, address: null, ...(why && { why }) }
     : { state: t?.state === 'live' ? 'running' : t?.reason === 'exited' ? 'ended' : 'stopped', exit: t?.exit_code ?? null, address: t?.address ?? null };
-  let file;
-  try { file = readFile(root); } catch (e) { return { ...base, server, exists: true, error: { line: null, message: e.message } }; }
-  if (!file) return { ...base, server };
-  const { error, warnings, run, card } = parse(file.text);
-  const out = { ...base, exists: true, error, warnings, card, server };
-  if (!run) return out;
-  const repo = await repoOf(checkout);
   const where = sandbox ? 'sandbox' : 'host';
+  let file;
+  try { file = readFile(root); } catch (e) { return { ...base, server, actions: actionsOf(checkout, list, null), exists: true, error: { line: null, message: e.message } }; }
+  if (!file) return { ...base, server, actions: actionsOf(checkout, list, null) };
+  const { error, warnings, run, actions, card } = parse(file.text);
+  const out = { ...base, exists: true, error, warnings, actions: actionsOf(checkout, list, actions), card, server };
+  if (!run && !actions) return out;
+  const repo = await repoOf(checkout);
   const scope = scopeOf(checkout, repo);
+  for (const a of out.actions?.list ?? []) {
+    if (!a.gone) Object.assign(a, { where, approved: isApproved(scope, where, a.command), approval: approvalId(scope, where, a.command) });
+  }
+  if (!run) return { ...out, repo, scope };
   return {
     ...out, repo, scope,
     run: {
@@ -298,7 +345,7 @@ export async function view(cards) {
   try { list = await terminals(); } catch (e) { why = e.message; } // the files' settings can still be read
   const seen = new Map(); // cards in one checkout share an answer
   return Promise.all(cards.map(async ({ dir, machine = null }) => {
-    const none = { root: dir, machine, file: path.join(String(dir), FILE_NAME), exists: false, error: null, warnings: [], run: null, card: null,
+    const none = { root: dir, machine, file: path.join(String(dir), FILE_NAME), exists: false, error: null, warnings: [], run: null, actions: null, card: null,
       server: { state: 'unknown', exit: null, address: null } };
     try {
       const { checkout, left } = placeOf(dir, machine, list);
@@ -377,28 +424,111 @@ export async function stop(dir, machine) {
   return { state: 'stopped' };
 }
 
-/** The last lines of the dev server's output. */
-export async function output(dir, machine) {
-  const t = own(await terminals(), need(dir, machine));
+/**
+ * Runs one of the project's other commands. `allow` is as in start(). `confirmed`: the person was asked what its `confirm:`
+ * asks. Its terminal has the command's own name, and herdr-core has only one of a name running, so it never runs twice.
+ */
+export async function runAction(dir, machine, name, { allow = null, confirmed = false } = {}) {
+  const checkout = need(dir, machine);
+  const list = await terminals();
+  if (list.away.has(machine)) throw new Error(list.away.get(machine));
+  const p = await read(checkout, list);
+  if (p.error) throw new Error(`${FILE_NAME}${p.error.line ? ` line ${p.error.line}` : ''}: ${p.error.message}`);
+  const a = p.actions?.list.find((x) => x.name === name && !x.gone);
+  if (!a) throw new Error(p.actions?.error ? `${FILE_NAME}${p.actions.error.line ? ` line ${p.actions.error.line}` : ''}: ${p.actions.error.message}` : `This project has no command called ${name}`);
+  if (!a.here) throw new Error(`${name} only runs on this computer, not in a sandbox`);
+  const terminal = actionName(checkout, name);
+  if (['running', 'stopping'].includes(a.state)) throw new Error(`${name} is already running`);
+  if (!a.approved && !allow) throw new Error('Allow this command first: see Project settings');
+  if (allow && allow !== a.approval) throw new Error('The command has changed since you were shown it: look at it again');
+  if (a.confirm && !confirmed) throw new Error(`Confirm it first: ${a.confirm}`);
+  if (!a.approved) approve(p.scope, a.where, a.command);
+  if (a.address) await cmd('hc', ['rm', a.address]);
+  const r = await cmd('hc', ['run', '--bg', '--json', '--no-parent', '--outlive-parent', '--no-notify', '--name', terminal,
+    ...(machine ? ['--on', machine] : []), '--cwd', checkout.folder, '--', ...shell(a.command, checkout.sandbox)], { timeout: 60_000 });
+  if (!r.ok) {
+    if (called((await terminals()).actions, terminal, machine)?.state === 'live') throw new Error(`${name} is already running`);
+    throw new Error(`Couldn't start it: ${r.stderr || r.stdout}`);
+  }
+  // After it started: before, it would be written over the record of one another window just started.
+  keep(terminal, { machine, root: checkout.root, name, command: a.command, at: new Date().toISOString() });
+  return { watch: terminal, name, state: 'running', address: JSON.parse(r.stdout).address };
+}
+
+/**
+ * Stops one with Ctrl+C, as in a terminal, and leaves it the time it needs to clean up: `hc kill` gives it a second. `force`
+ * is that kill, for one that doesn't end.
+ */
+export async function stopAction(dir, machine, name, { force = false } = {}) {
+  const checkout = need(dir, machine);
+  const list = await terminals();
+  if (list.away.has(machine)) throw new Error(list.away.get(machine));
+  const terminal = actionName(checkout, name);
+  const t = called(list.actions, terminal, machine);
+  if (t?.state !== 'live') return { state: 'stopped' };
+  const was = kept(terminal);
+  // Once: a second Ctrl+C could end the cleaning up.
+  if (was.stopping && !force) return { state: 'stopping' };
+  keep(terminal, { ...was, stopping: was.stopping ?? new Date().toISOString() });
+  const r = await cmd('hc', force ? ['kill', t.address] : ['keys', t.address, 'ctrl+c'], { timeout: 60_000 });
+  if (!r.ok) {
+    keep(terminal, was);
+    throw new Error(`Couldn't stop it: ${r.stderr || r.stdout}`);
+  }
+  return { state: force ? 'stopped' : 'stopping' };
+}
+
+/** How commands started earlier are doing, by what runAction gave as `watch`; `gone` when there's no telling any more. */
+export async function watched(names) {
+  const list = await terminals();
+  return Object.fromEntries(names.filter((n) => ACTION.test(n)).map((n) => {
+    const was = kept(n);
+    if (list.away.has(was.machine)) return [n, { state: 'unknown' }];
+    const t = called(list.actions, n, was.machine ?? null);
+    return [n, t ? { state: stateOf(t, was).state, exit: t.exit_code ?? null } : { state: 'gone' }];
+  }));
+}
+
+async function tail(t) {
   if (!t) return [];
   const r = await cmd('hc', ['read', t.address]);
   return r.ok ? r.stdout.split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(-TAIL_LINES) : [];
+}
+
+/** The last lines of the dev server's output, or of one of the other commands'. */
+export async function output(dir, machine, name = null) {
+  const checkout = need(dir, machine);
+  const list = await terminals();
+  return tail(name === null ? own(list, checkout) : called(list.actions, actionName(checkout, name), machine));
+}
+
+// {name: {lines, ended}} for a checkout's commands that run or have run; `ended` is when, or null.
+async function outputs(checkout, list) {
+  const mine = list.actions.filter((t) => t.machine === checkout.machine).map((t) => [t, kept(t.name)]).filter(([, was]) => was.root === checkout.root && was.name);
+  return Object.fromEntries(await Promise.all(mine.map(async ([t, was]) => {
+    const [lines, got] = await Promise.all([tail(t), t.state === 'live' ? null : cmd('hc', ['get', t.address, '--json'])]);
+    let ended = null;
+    try { ended = JSON.parse(got.stdout).finished_ms ?? null; } catch { /* still running, or not known */ }
+    return [was.name, { lines, ended }];
+  })));
 }
 
 // The committed file is asked for without anything a repo's git settings could have git run (a sandbox can write those):
 // `git status` runs programs they name, and fetching an object that's missing runs others.
 const NO_FETCH = { GIT_ALLOW_PROTOCOL: 'none', GIT_NO_LAZY_FETCH: '1' };
 
-/** What the dialog shows beside the settings: the server's last lines, and whether the file has changes to commit. */
+/** What the dialog shows beside the settings: the server's and the commands' last lines, and whether the file has changes to commit. */
 export async function look(dir, machine) {
-  const { root } = need(dir, machine);
+  const checkout = need(dir, machine);
+  const { root } = checkout;
   let file = null;
   try { file = readFile(root); } catch { /* the dialog already says */ }
-  const lines = await output(dir, machine).catch(() => []);
-  if (!file || !fs.existsSync(path.join(root, '.git'))) return { output: lines, changed: false };
+  const list = await terminals().catch(() => null);
+  const said = list ? { output: await tail(own(list, checkout)), outputs: await outputs(checkout, list) } : { output: [], outputs: {} };
+  if (!file || !fs.existsSync(path.join(root, '.git'))) return { ...said, changed: false };
   const r = await cmd('git', ['-C', root, 'cat-file', 'blob', `HEAD:./${FILE_NAME}`], { timeout: 5_000, env: NO_FETCH });
   const plain = (v) => v.replaceAll('\r\n', '\n').trim();
-  return { output: lines, changed: r.ok ? plain(r.stdout) !== plain(file.text) : r.code === 128 };
+  return { ...said, changed: r.ok ? plain(r.stdout) !== plain(file.text) : r.code === 128 };
 }
 
 // ---- changing the file ------------------------------------------------------------------------------------------
@@ -423,3 +553,10 @@ export const saveRun = (dir, machine, { was, ...run }) => change(dir, machine, (
   return setRun(text, run);
 });
 export const saveCard = (dir, machine, key, value) => change(dir, machine, (text) => setCard(text, key, value));
+/** Adds or changes one of the other commands. `was` is the one it was made from, or null: if the file has another now, it's refused. */
+export const saveAction = (dir, machine, { was = null, ...action }) => change(dir, machine, (text) => {
+  const plain = (a) => JSON.stringify([a?.name ?? null, a?.command ?? null, a?.confirm ?? null, a?.sandbox ?? true]);
+  if (was && plain(parse(text).actions?.list.find((a) => a.name === was.name)) !== plain(was)) throw new Error(`${FILE_NAME} has changed since you opened this. Cancel, and open it again to see what it says now`);
+  return setAction(text, was?.name ?? null, action);
+});
+export const dropAction = (dir, machine, name) => change(dir, machine, (text) => removeAction(text, name));

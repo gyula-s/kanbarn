@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parse, setCard, setEnabled, setRun } from '../lib/project-file.js';
+import { parse, removeAction, setAction, setCard, setEnabled, setRun } from '../lib/project-file.js';
 
 const FILE = `# Ours, laid out by hand.
 
@@ -284,4 +284,72 @@ test('links change places when no comment has to follow, and a { } with comments
   assert.throws(() => setRun(`run:\n  links:\n    Web: ${A} # main\n    Docs: ${B}\n`, { links: L(['Docs', B], ['Web', A]) }), /by hand/);
   assert.throws(() => setRun(`run:\n  command: x\n  links: {\n    # keep me\n    Web: ${A}\n  }\n`, { command: 'x' }), /by hand/);
   assert.equal(parse('run:\n  command: "\n').error.line, 2);
+});
+
+const ACTS = `actions:              # ours
+  # ships it
+  Release:
+    command: npm run release   # mac
+    # careful
+    confirm: Uploads it
+    sandbox: false
+  Run tests: { command: npm test }  # quick
+
+# tail
+card:
+  vscode: false
+`;
+
+test('reads commands, and one with a mistake leaves the others', () => {
+  assert.deepEqual(parse(ACTS).actions, { error: null, list: [
+    { name: 'Release', command: 'npm run release', confirm: 'Uploads it', sandbox: false }, { name: 'Run tests', command: 'npm test', confirm: null, sandbox: true }] });
+  const wrong = (yml, line, said) => { const { error } = parse(yml).actions; assert.equal(error.line, line, yml); assert.match(error.message, said); };
+  wrong('actions: 3', 1, /needs names/);
+  wrong('actions:\n  A: npm test', 2, /needs a command/);
+  wrong('actions:\n  A:\n    command: x\n    confirm: true', 4, /text to ask/);
+  wrong('actions:\n  A:\n    command: x\n    confirm:', 4, /text to ask/); // not quietly one that doesn't ask
+  wrong('actions:\n  A:\n    command: x\n    sandbox: no', 4, /true or false/);
+  wrong('actions:\n  --dir:\n    command: x', 2, /start with a -/);
+  wrong('actions:\n  A:\n    command: "x\u202e"', 3, /hidden/);
+  wrong(`actions:\n${Array.from({ length: 21 }, (_, i) => `  a${i}: { command: x }\n`).join('')}`, 1, /more than 20/);
+  const { actions } = parse('actions:\n  A: 1\n  B:\n    command: y\n    when: now\n');
+  assert.deepEqual([actions.list.map((a) => a.name), actions.error.line], [['B'], 2]);
+  assert.match(parse('actions:\n  B:\n    command: y\n    when: now\n').warnings[0].message, /when isn't a setting of a command/);
+  assert.deepEqual(parse('actions:\n').actions, { list: [], error: null });
+});
+
+test('changing a command keeps its comments and the rest', () => {
+  const [release, tests] = parse(ACTS).actions.list;
+  assert.equal(setAction(ACTS, 'Release', { ...release, name: 'Ship', command: 'npm run ship' }), ACTS.replace('  Release:', '  Ship:').replace('npm run release', 'npm run ship'));
+  assert.equal(setAction(ACTS, 'Release', { ...release, confirm: null, sandbox: true }), ACTS.replace('    confirm: Uploads it\n    sandbox: false\n', ''));
+  assert.equal(setAction(ACTS, 'Run tests', { ...tests, confirm: 'Sure: yes?' }), ACTS.replace('{ command: npm test }', '{ command: npm test, confirm: "Sure: yes?" }'));
+  assert.equal(setAction(ACTS, null, { name: 'Lint', command: 'npm run lint' }), ACTS.replace('# quick\n', '# quick\n  Lint:\n    command: npm run lint\n'));
+  assert.equal(setAction(ACTS, 'Release', release), ACTS);
+  assert.equal(removeAction(ACTS, 'Run tests'), ACTS.replace('  Run tests: { command: npm test }  # quick\n', ''));
+  const crlf = ACTS.replaceAll('\n', '\r\n');
+  assert.equal(setAction(crlf, 'Release', { ...release, command: 'x' }), crlf.replace('npm run release', 'x'));
+});
+
+test('a first command makes the section, and the last one takes it along', () => {
+  const card = 'card:\n  pr: false\n';
+  for (const text of ['', card]) {
+    const out = setAction(text, null, { name: '42', command: 'npm test', confirm: 'Go?', sandbox: false });
+    assert.deepEqual(parse(out).actions.list, [{ name: '42', command: 'npm test', confirm: 'Go?', sandbox: false }]);
+    assert.equal(parse(removeAction(out, '42')).actions, null);
+    if (text) assert.equal(removeAction(out, '42'), text);
+  }
+  const noted = 'actions:\n  # later\n  A:\n    command: x\n';
+  assert.equal(removeAction(noted, 'A'), 'actions:\n  # later\n');
+});
+
+test('what a command cannot be is refused', () => {
+  const a = { name: 'A', command: 'x' };
+  assert.throws(() => setAction(ACTS, null, { ...a, name: 'Release' }), /already/);
+  assert.throws(() => setAction(ACTS, 'Run tests', { ...a, name: 'Release' }), /already/);
+  assert.throws(() => setAction(ACTS, 'Nope', a), /no command called Nope/);
+  assert.throws(() => removeAction(ACTS, 'Nope'), /no command called Nope/);
+  assert.throws(() => setAction(ACTS, null, { ...a, command: ' ' }), /needs the command/);
+  assert.throws(() => setAction(ACTS, null, { ...a, name: '-x' }), /start with a -/);
+  const lines = 'actions:\n  A:\n    command: |\n      one\n      two\n';
+  assert.throws(() => setAction(lines, 'A', a), /by hand/);
 });

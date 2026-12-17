@@ -40,7 +40,12 @@ kanbarn project start [--allow <id>] [--replace] | stop | output
 kanbarn project turn run on|off
 kanbarn project set-card github|pr|review|vscode on|off|default
                                  whether its cards have that button; default follows Herdr's Settings > Look
-kanbarn project set-run '{"command": "npm run dev", "links": [{"name": "Web", "url": "http://localhost:5173"}]}'`;
+kanbarn project set-run '{"command": "npm run dev", "links": [{"name": "Web", "url": "http://localhost:5173"}]}'
+kanbarn project run <name> [--allow <id>] [--confirmed] | halt <name> [--force] | output <name>
+                                 one of the project's other commands (actions); --confirmed says yes to what it asks,
+                                 halt is Ctrl+C and lets it clean up, and --force ends it at once
+kanbarn project set-action '{"name": "Run tests", "command": "npm test", "confirm": null, "sandbox": true}'
+kanbarn project rm-action <name> add a command with a button (or change it, with "was": the one it was), or take it out`;
 
 async function usage() {
   const [{ cachedUsage }, claudeUsage, codexUsage] = await Promise.all([
@@ -194,13 +199,22 @@ async function projectCmd(sub = 'show') {
         r && `run: ${r.error ? `BROKEN ${at(r.error)}` : `${r.on ? 'on' : 'off'}, ${v.server.state}`}`,
         r?.command && `  ${r.command}${r.approved ? '' : `\n  not allowed yet; to allow and start it: kanbarn project start ${to} --allow ${r.approval}`}`,
         ...(r?.links ?? []).map((l) => `  ${l.name}: ${l.opens.url ?? l.opens.why}`),
+        v.actions?.error && `actions: BROKEN ${at(v.actions.error)}`,
+        ...(v.actions?.list ?? []).map((a) => `${a.name}: ${a.here ? a.state : 'only on this computer'}${a.exit ? ` (exit code ${a.exit})` : ''}${a.gone ? ", and not in the file any more" : ''}\n  ${a.command}`
+          + (a.gone || a.approved || !a.here ? '' : `\n  not allowed yet; to allow and run it: kanbarn project run ${quoted(a.name)} ${to} --allow ${a.approval}${a.confirm ? ' --confirmed' : ''}`)),
         v.card && `card: ${v.card.error ? `BROKEN ${at(v.card.error)}` : ['github', 'pr', 'review', 'vscode'].map((k) => `${k} ${{ true: 'on', false: 'off' }[v.card[k]] ?? 'default'}`).join(', ')}`].filter(Boolean).join('\n');
     });
   }
   if (sub === 'start') return out(await P.start(dir, machine, { allow: flag('allow') ?? null, replace: rest.includes('--replace') }), (v) => `Running: hc read ${v.address}`);
   if (sub === 'stop') return out(await P.stop(dir, machine), () => 'Stopped.');
   if (sub === 'look') return out(await P.look(dir, machine), (v) => JSON.stringify(v, null, 2)); // what the board's dialog asks
-  if (sub === 'output') return out(await P.output(dir, machine), (v) => v.join('\n'));
+  const name = rest[1]?.startsWith('--') ? null : rest[1] ?? null;
+  if (sub === 'output') return out(await P.output(dir, machine, name), (v) => v.join('\n'));
+  if (sub === 'run' && name) return out(await P.runAction(dir, machine, name, { allow: flag('allow') ?? null, confirmed: rest.includes('--confirmed') }), (v) => `Running: hc read ${v.address}`);
+  if (sub === 'halt' && name) return out(await P.stopAction(dir, machine, name, { force: rest.includes('--force') }), (v) => (v.state === 'stopping' ? 'Asked it to stop; it may still be cleaning up.' : 'Stopped.'));
+  if (sub === 'watched') return out(await P.watched(JSON.parse(rest[1])), (v) => JSON.stringify(v, null, 2)); // what the title bar asks, to say how they ended
+  if (sub === 'set-action') return out(P.saveAction(dir, machine, JSON.parse(rest[1])), (v) => `Saved ${v.file}.`);
+  if (sub === 'rm-action' && name) return out(P.dropAction(dir, machine, name), (v) => `Saved ${v.file}.`);
   if (sub === 'turn' && ['on', 'off'].includes(rest[2])) return out(P.turn(dir, machine, rest[1], rest[2] === 'on'), (v) => `Saved ${v.file}.`);
   const states = { on: true, off: false, default: null };
   if (sub === 'set-card' && Object.hasOwn(states, rest[2] ?? '')) return out(P.saveCard(dir, machine, rest[1], states[rest[2]]), (v) => `Saved ${v.file}.`);

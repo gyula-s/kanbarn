@@ -1,5 +1,5 @@
 // A project's own settings on the board: what its .kanbarn.yml gives a card (Start and Stop for its dev server, its
-// links) and the Project settings dialog. Kanbarn's server reads and changes the file and runs the dev server
+// links, a button for each of its other commands) and the Project settings dialog. Kanbarn's server reads and changes the file and runs the dev server
 // (server/lib/project.js); this side only asks it through the `kanbarn project` command.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
@@ -18,9 +18,16 @@ const BUSY = "kanbarn.projectBusy";
 const HEARD = "kanbarn.projectHeard";
 // How many of those are done. A read that began before the last of them may have the state from before it.
 const DONE = "kanbarn.projectDone";
+// The commands whose end is still to be told: terminal -> {name, project}. Kept when the window closes.
+const WATCHED = "kanbarn.projectWatched";
 const DOING = { start: "Starting the dev server", stop: "Stopping the dev server", save: "Saving the settings", turn: "Saving the settings", setup: "Starting a session" };
+const doing = (word) => DOING[word] ?? (word?.startsWith("run ") ? `Starting ${word.slice(4)}` : word?.startsWith("halt ") ? `Stopping ${word.slice(5)}` : "Something");
 const WORK_MS = 200;
+const WATCH_MS = 5_000;
 const CARD_LINKS = 3;
+const CARD_ACTIONS = 3;
+const MENU_ACTIONS = 8;
+const FORCE_MS = 60_000; // a command asked to stop gets this long before there's a Force stop
 const ARMED_MS = 5_000;
 const keyOf = (s) => `${s.space.machine ?? ""}|${s.cwd}`;
 const here = (s) => Boolean(s?.cwd) && (!s.space.machine || isSandbox(s.space.machine));
@@ -51,7 +58,7 @@ function ask(s, word, work, { hear = false, after = false } = {}) {
   setShared(WORK, [...(shared(WORK) ?? []), { id, place, word, hear, name: s.name, ...work }]);
   return id;
 }
-const stillBusy = (s) => `${DOING[busyWith(s)] ?? "Something"} is still under way here: try again in a moment.`;
+const stillBusy = (s) => `${doing(busyWith(s))} is still under way here: try again in a moment.`;
 
 // Whether a session other than `id` is in a checkout. One whose folder isn't read yet counts by its path, if at all.
 const sharesCheckout = (sessions, { id, root, machine }, unread = true) => sessions().some((x) => {
@@ -68,7 +75,7 @@ export function doProjectWork(cx, sessions, start) {
   const left = (shared(WORK) ?? []).filter((job) => job.lastOf);
   for (const key of [BUSY, HEARD, DONE]) setShared(key, null);
   setShared(WORK, left.length ? left : null);
-  const doing = new Set(); // the checkouts something is under way in: one thing at a time there, in the order asked
+  const places = new Set(); // the checkouts something is under way in: one thing at a time there, in the order asked
   // Until one isn't overtaken, so what follows goes by how things are now.
   const readAll = async () => { for (let i = 0; i < 5 && !await refresh(sessions); i++); };
   const work = async (cx, job) => {
@@ -80,12 +87,15 @@ export function doProjectWork(cx, sessions, start) {
       } else if (job.session) {
         await start(job.session);
         notify({ title: `Setting up ${baseName(job.session.folder)}`, body: "It's on a new card, in the same lane.", level: "success" });
-      } else await kanbarn(["project", ...job.args, "--json"], 90_000);
+      } else {
+        const did = JSON.parse(await kanbarn(["project", ...job.args, "--json"], 90_000));
+        if (did.watch) setShared(WATCHED, { ...shared(WATCHED), [did.watch]: { name: did.name, project: job.name } });
+      }
     } catch (e) { error = String(e.message ?? e); }
     setShared(DONE, (shared(DONE) ?? 0) + 1);
     await readAll().catch(() => { /* the next poll says why */ });
     without(BUSY, job.place);
-    doing.delete(job.place);
+    places.delete(job.place);
     if (job.hear) {
       setShared(HEARD, { ...shared(HEARD), [job.id]: error });
       await cx.sleep(1_000);
@@ -96,13 +106,36 @@ export function doProjectWork(cx, sessions, start) {
   };
   cx.timer.every(WORK_MS, (cx) => {
     const jobs = shared(WORK) ?? [];
-    const now = jobs.filter((job) => !doing.has(job.place) && doing.add(job.place));
+    const now = jobs.filter((job) => !places.has(job.place) && places.add(job.place));
     if (!now.length) return;
     setShared(WORK, jobs.filter((job) => !now.includes(job)));
     for (const job of now) {
       if (shared(BUSY)?.[job.place] !== job.word) setShared(BUSY, { ...shared(BUSY), [job.place]: job.word });
       cx.spawn((cx) => work(cx, job));
     }
+  });
+  // Says how each command ended, also when its card has gone, or the window was closed meanwhile.
+  let looking = false;
+  cx.timer.every(WATCH_MS, (cx) => {
+    const names = Object.keys(shared(WATCHED) ?? {});
+    if (looking || !names.length) return;
+    looking = true;
+    cx.spawn(async () => {
+      try {
+        const now = JSON.parse(await kanbarn(["project", "watched", JSON.stringify(names), "--json"], 20_000));
+        const ended = names.filter((n) => !["running", "stopping", "unknown"].includes(now[n]?.state));
+        for (const n of ended) {
+          const { name, project } = shared(WATCHED)[n];
+          without(WATCHED, n);
+          const { state, exit } = now[n] ?? {};
+          const [title, level] = { done: [`${name} is done`, "success"], stopped: [`${name} was stopped`, "info"], failed: [`${name} failed${exit ? ` (exit code ${exit})` : ""}`, "error"] }[state]
+            ?? [`${name} has ended, and there's no telling how`, "warning"];
+          notify({ title, body: project, level });
+        }
+        if (ended.length) { setShared(DONE, (shared(DONE) ?? 0) + 1); await readAll(); }
+      } catch { /* herdr-core doesn't answer: asked again */ }
+      looking = false;
+    });
   });
 }
 
@@ -157,6 +190,25 @@ export function followProjects(view, cx, sessions, { poll = false, one = () => n
   if (poll) cx.timer.every(POLL_MS, (cx) => view.reloadProjects(cx));
 }
 
+/** What ending a card's session does to its commands that still run, in words, or null. */
+export function endNote(s, sessions) {
+  const others = sessions().filter((x) => x.id !== s.id);
+  const live = (list) => [...new Set(list.flatMap((p) => p?.actions?.list ?? []).filter(isLive).map((a) => a.name))];
+  const said = (names, what) => (names.length ? `${names.length > 1 ? `${names.length} commands` : names[0]} ${what}` : null);
+  const m = s.space.machine ?? null;
+  if (isSandbox(m)) {
+    if (others.some((x) => x.space.machine === m)) return null;
+    return said(live(Object.entries(shared(PROJECTS) ?? {}).filter(([k]) => k.startsWith(`${m}|`)).map(([, p]) => p)), "will be cut off, as the sandbox goes");
+  }
+  const p = projectOf(s);
+  return p && !sharesCheckout(sessions, { id: s.id, root: p.root, machine: m }, false) ? said(live([p]), "keeps running") : null;
+}
+
+/** The question a command asks before it runs, from a card or its menu. */
+function openConfirm(s, a) {
+  openOverlay({ mod: "kanbarn", kind: "dialog", width: 440, props: { part: "project-run", tab: s.id, action: a.name } });
+}
+
 export function openProject(s) {
   openOverlay({ mod: "kanbarn", kind: "dialog", width: 620, props: { part: "project", tab: s.id } });
 }
@@ -175,12 +227,51 @@ export function stopWithLast(s, sessions) {
 const linkLive = (p, run, l) => Boolean(run.on && l.opens.url && (!l.opens.local || p.server.state === "running" || !run.command));
 const startArgs = (run, allow) => ["start", ...(allow ? ["--allow", run.approval] : []), ...(run.elsewhere ? ["--replace"] : [])];
 
+// ---- the other commands -----------------------------------------------------------------------------------------
+
+const isLive = (a) => a.state === "running" || a.state === "stopping";
+const runArgs = (a, allow) => ["run", a.name, ...(allow ? ["--allow", a.approval] : []), ...(a.confirm ? ["--confirmed"] : [])];
+const runIt = (view, cx, s, a, allow = false) => view.projectAct(cx, s, `run ${a.name}`, runArgs(a, allow));
+const lasted = (at) => { const m = Math.max(0, Math.floor((Date.now() - Date.parse(at)) / 60_000)); return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`; };
+
+// A press on a card or in its menu: runs it, unless there's something to see or to say first.
+function press(view, cx, s, a) {
+  if (isLive(a) || a.state === "unknown" || !a.approved) openProject(s);
+  else if (a.confirm) openConfirm(s, a);
+  else runIt(view, cx, s, a);
+}
+// The ones a card can run: not those that are only for this computer, in a sandbox.
+const offered = (s) => (projectOf(s)?.actions?.list ?? []).filter((a) => a.here);
+
+function actionButtons(view, s, button) {
+  const t = theme();
+  const list = offered(s);
+  const busy = busyWith(s);
+  const out = list.slice(0, CARD_ACTIONS).map((a) => {
+    const starting = busy === `run ${a.name}`;
+    const [mark, color] = starting || isLive(a) ? ["●", t.working] : { done: ["✓", t.done], failed: ["✗", t.ansi1] }[a.state] ?? [">_", t.muted];
+    const word = starting ? ["starting…", t.muted] : a.state === "stopping" ? ["stopping…", t.muted] : a.state === "running" && a.at ? [lasted(a.at), t.muted] : a.state === "failed" ? ["failed", t.ansi1] : null;
+    const tip = isLive(a) ? `${a.command}\nRunning: see its output` : !a.approved ? "You'll see its command first" : `${{ done: "Done. Run it again", failed: "Failed. Run it again", stopped: "Stopped. Run it again" }[a.state] ?? "Run"}: ${a.command}`;
+    return button(`act-${s.id}-${a.name}`, [div().font_family("JetBrains Mono").text_color(color).child(mark), div().child(a.name), ...(word ? [div().text_color(word[1]).child(word[0])] : [])],
+      (cx) => { if (!starting) press(view, cx, s, a); }, tip);
+  });
+  if (list.length > CARD_ACTIONS) out.push(button(`acts-${s.id}`, [div().child(`+${list.length - CARD_ACTIONS}`)], () => openProject(s), "More commands"));
+  return out;
+}
+
+/** A card's commands for its menu: [{id, label, run}]. */
+export function menuActions(view, s) {
+  const list = offered(s);
+  const items = list.slice(0, MENU_ACTIONS).map((a) => ({ id: `m-act-${a.name}`, label: isLive(a) ? `${a.name}: running…` : a.name, run: (cx) => press(view, cx, s, a) }));
+  return list.length > MENU_ACTIONS ? [...items, { id: "m-acts", label: "More commands…", run: () => openProject(s) }] : items;
+}
+
 const problemText = (e) => `.kanbarn.yml${e.line ? ` line ${e.line}` : ""}: ${e.message}`;
 
 /** The line on a card whose settings file has a mistake in it. */
 export function projectLine(s) {
   const p = projectOf(s);
-  const e = p?.error ?? (p?.run?.on ? p.run.error : null) ?? p?.card?.error;
+  const e = p?.error ?? (p?.run?.on ? p.run.error : null) ?? p?.actions?.error ?? p?.card?.error;
   if (!e) return null;
   return div().id(`project-bad-${s.id}`).min_w(0).truncate().text_size(11).text_color(theme().ansi1).tooltip(problemText(e)).cursor_pointer()
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -226,12 +317,13 @@ export function projectActions(view, s, button, sessions) {
       () => { if (live) openUrl(l.opens.url); }, live ? l.opens.url : l.opens.why ?? "Opens once the dev server is running"));
   }
   if (links.length > CARD_LINKS) out.push(button(`links-${s.id}`, [div().child(`+${links.length - CARD_LINKS}`)], () => openProject(s), "More links"));
+  out.push(...actionButtons(view, s, button));
   return out;
 }
 
 // ---- the dialog -------------------------------------------------------------------------------------------------
 
-const PROMPT = `Set up this project's Kanbarn settings. Kanbarn is a board that shows a card for each coding session, and the file .kanbarn.yml at the root of this repo says what its cards can do. If the file is there, improve it and keep its comments. It supports two sections so far:
+const PROMPT = `Set up this project's Kanbarn settings. Kanbarn is a board that shows a card for each coding session, and the file .kanbarn.yml at the root of this repo says what its cards can do. If the file is there, improve it and keep its comments. It supports three sections so far:
 
 # The dev server: gives the card Start and Stop, and a button for each link.
 run:
@@ -239,6 +331,15 @@ run:
   command: npm run dev           # runs in a login shell at the repo's root, and has to keep running (not detach) until stopped
   links:                         # names and http(s) addresses; localhost ones light up while it runs
     Web: http://localhost:5173
+
+# Commands: a button each, for one that finishes by itself, such as the tests or a release.
+actions:
+  Run tests:                     # the button's name
+    command: npm test            # runs like the one above, with nobody there to type an answer
+  Release:
+    command: npm run release
+    confirm: Uploads it to the store   # optional; asks this before every run. Use it for anything that's hard to undo
+    sandbox: false               # optional; only on this computer, for one that needs a Mac or my own sign-ins
 
 # What this project's cards show. Leave this section out unless I ask for it.
 card:
@@ -249,7 +350,8 @@ card:
    - The shell isn't interactive, so what's only set up in .zshrc or .bashrc (nvm, say) isn't there: load it in the command if the project needs it.
    - Write the addresses of its servers as http://localhost:<port>, also if you're in a sandbox and were told to give another address: everyone who has the repo uses this file, and Kanbarn turns localhost into a sandbox's own address by itself.
    - Have the server listen on 0.0.0.0 where that's easy to set (for Vite: --host 0.0.0.0), or its links don't open from a sandbox. If that would let others on my network reach it, ask me first.
-3. Ask me about anything you can't tell from the repo, such as which of several start commands I use. Don't start the dev server yourself and don't commit; I allow the command and try it from the board.`;
+   - For actions, suggest the few commands I'd likely want as buttons and add only those I say yes to; leave the section out if there are none.
+3. Ask me about anything you can't tell from the repo, such as which of several start commands I use. Don't start the dev server or run any of these commands yourself and don't commit; I allow each command and try it from the board.`;
 
 // What "Set up with …" starts: in a sandbox its own assistant, the only one signed in there; on this computer the card's,
 // or else one that's installed. Null until that's known; `argv` is null when there's none.
@@ -266,7 +368,10 @@ function assistantFor(view, s, p) {
 export function initProject(view, cx, sessions, { beside, agents }) {
   view.handle = cx.focus_handle();
   view.projectForm = null;
+  view.actionForm = null;
+  view.confirming = null; // {name, allow}: the command whose question is shown
   view.projectOutput = [];
+  view.projectOutputs = {};
   view.projectChanged = false;
   const card = () => sessions().find((x) => x.id === props()?.tab); // looked up each time: its folder can change
   followProjects(view, cx, sessions, { one: card });
@@ -296,6 +401,7 @@ export function initProject(view, cx, sessions, { beside, agents }) {
     try {
       const l = JSON.parse(await kanbarn(["project", "look", ...at(s), "--json"], 20_000));
       view.projectOutput = l.output;
+      view.projectOutputs = l.outputs ?? {};
       view.projectChanged = l.changed;
     } catch { /* keep the last */ }
     view.looking = false;
@@ -322,6 +428,23 @@ function openForm(view, run) {
     links: (run?.links?.length ? run.links : [{}]).map(link), link,
   };
   view.projectError = null;
+}
+
+function openActionForm(view, a) {
+  view.actionForm = {
+    was: a && { name: a.name, command: a.command, confirm: a.confirm, sandbox: a.sandbox }, // the file can change meanwhile
+    name: InputState.new({ value: a?.name ?? "", placeholder: "Run tests" }),
+    command: InputState.new({ value: a?.command ?? "", placeholder: "npm test" }),
+    confirm: InputState.new({ value: a?.confirm ?? "", placeholder: "Nothing: it runs right away" }),
+    sandbox: a?.sandbox ?? true,
+  };
+  view.projectError = null;
+}
+
+function saveAction(view, cx, s) {
+  const f = view.actionForm;
+  const action = { was: f.was ?? null, name: f.name.value().trim(), command: f.command.value().trim(), confirm: f.confirm.value().trim() || null, sandbox: f.sandbox };
+  view.projectAct(cx, s, "save", ["set-action", JSON.stringify(action)], () => { view.actionForm = null; });
 }
 
 // In VS Code, or whatever the system opens it with when `code` isn't there.
@@ -355,7 +478,9 @@ export function projectDialog(view, ui) {
     .on_key_down((e, cx) => {
       if (e.key !== "escape") return;
       cx.stop_propagation();
-      if (view.projectForm) { view.projectForm = null; view.projectError = null; cx.notify(); } else close();
+      if (!view.projectForm && !view.actionForm && !view.confirming) { close(); return; }
+      view.projectForm = view.actionForm = view.confirming = view.projectError = null;
+      cx.notify();
     })
     .w_full().p(18).gap(12).bg(t.popover).text_color(t.foreground)
     .child(h_flex().items_center().child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(p ? `Project settings · ${baseName(p.root)}` : "Project settings"))
@@ -374,6 +499,12 @@ export function projectDialog(view, ui) {
   frame.child(div().flex_none().min_w(0).truncate().font_family("JetBrains Mono").text_size(11).text_color(t.dim)
     .child([ui.tildify(p.file), s.branch && `on ${s.branch}`, !p.exists ? "not there yet" : view.projectChanged && "not committed yet"].filter(Boolean).join(" · ")));
   if (view.projectForm) return frame.child(form(view, ui, s));
+  if (view.actionForm) return frame.child(actionForm(view, ui, s));
+  const asks = view.confirming && p.actions?.list.find((a) => a.name === view.confirming.name && !a.gone);
+  if (asks) {
+    const { allow } = view.confirming;
+    return frame.child(question(ui, asks, () => { view.confirming = null; }, (cx) => { view.confirming = null; runIt(view, cx, s, asks, allow); }));
+  }
 
   const body = v_flex().id("project-body").max_h(460).overflow_y_scrollbar().gap(12); // a long command or list of links scrolls
   if (p.error) body.child(note(problemText(p.error), t.ansi1));
@@ -385,6 +516,7 @@ export function projectDialog(view, ui) {
   if (!p.run && p.server.state === "running") {
     body.child(h_flex().gap(10).items_center().child(note("Its dev server is still running, from before the settings changed.")).child(stopButton(view, ui, s)));
   }
+  if (!p.error || p.actions) body.child(actionSection(view, ui, s, p));
   if (!p.error) body.child(cardSection(view, ui, s, p));
   for (const w of p.warnings) body.child(note(problemText(w), t.blocked));
   frame.child(body);
@@ -467,6 +599,96 @@ function runSection(view, ui, s, p) {
     box.child(v_flex().id("run-output").p(8).gap(1).rounded(6).bg(t.background).children(view.projectOutput.map((l) => div().min_w(0).truncate().font_family("JetBrains Mono").text_size(10.5).text_color(t.muted).child(l))));
   }
   return box;
+}
+
+// What a command asks before it runs, with what it'll run.
+function question(ui, a, no, yes) {
+  const t = theme();
+  return v_flex().id("project-question").gap(12)
+    .child(div().text_size(15).font_semibold().child(`${a.name}?`))
+    .child(div().text_size(13).child(a.confirm))
+    .children(a.command.split("\n").map((l) => div().font_family("JetBrains Mono").text_size(11.5).text_color(t.muted).child(l)))
+    .child(h_flex().pt(4).gap(8).justify_end()
+      .child(ui.button("question-no", "Cancel", false, (cx) => { no(cx); cx.notify(); }))
+      .child(ui.button("question-yes", "Run it", true, (cx) => { yes(cx); cx.notify(); })));
+}
+
+/** The same question in a dialog of its own, for a press on a card. */
+export function confirmDialog(view, ui) {
+  const t = theme();
+  const pr = props() ?? {};
+  const s = ui.sessions().find((x) => x.id === pr.tab);
+  const a = s && offered(s).find((x) => x.name === pr.action && x.approved && x.confirm && !isLive(x));
+  const close = () => closeOverlay(pr.overlay);
+  return v_flex().id("project-run").track_focus(view.handle)
+    .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); close(); } })
+    .w_full().p(18).gap(12).bg(t.popover).text_color(t.foreground)
+    .child(a ? question(ui, a, close, (cx) => { runIt(view, cx, s, a); close(); })
+      : div().text_size(12).text_color(t.muted).child("This command has changed, or is running already: see Project settings."));
+}
+
+function actionSection(view, ui, s, p) {
+  const t = theme();
+  const list = p.actions?.list ?? [];
+  const mono = (text, color = t.muted) => div().font_family("JetBrains Mono").text_size(11.5).text_color(color).child(text);
+  const clock = (ms) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+  const busy = busyWith(s);
+  const row = (a) => {
+    const { lines = [], ended = null } = view.projectOutputs[a.name] ?? {};
+    const when = isLive(a) ? a.at && lasted(a.at) : ended && clock(ended);
+    const [word, color] = { running: ["Running", t.working], stopping: ["Stopping", t.working], done: ["Done", t.done], stopped: ["Stopped", t.muted], failed: [`Failed${a.exit ? ` (exit code ${a.exit})` : ""}`, t.ansi1] }[a.state] ?? ["", t.muted];
+    const halt = (force) => (cx) => view.projectAct(cx, s, `halt ${a.name}`, ["halt", a.name, ...(force ? ["--force"] : [])]);
+    const run = (cx) => {
+      if (!a.confirm) { runIt(view, cx, s, a, !a.approved); return; }
+      view.confirming = { name: a.name, allow: !a.approved };
+      view.projectError = null;
+      cx.notify();
+    };
+    const force = a.state === "stopping" && a.stopping && Date.now() - Date.parse(a.stopping) > FORCE_MS;
+    const idle = a.here && !a.gone && !isLive(a) && a.state !== "unknown";
+    const out = v_flex().id(`action-${a.name}`).gap(5)
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(a.name))
+        .when(Boolean(word), (el) => el.child(div().flex_none().text_size(11.5).text_color(color).child(when ? `${word} · ${when}` : word)))
+        .when(!a.gone && !isLive(a) && !a.command.includes("\n"), (el) => el.child(ui.button(`action-edit-${a.name}`, "Edit", false, (cx) => { openActionForm(view, a); cx.notify(); })))
+        .when(a.state === "running", (el) => el.child(ui.button(`action-stop-${a.name}`, busy === `halt ${a.name}` ? "Stopping…" : "Stop", false, halt(false))))
+        .when(Boolean(force), (el) => el.child(ui.button(`action-force-${a.name}`, "Force stop", false, halt(true))))
+        .when(idle, (el) => el.child(ui.button(`action-run-${a.name}`, busy === `run ${a.name}` ? "Starting…" : !a.approved ? "Allow and run" : a.state === "idle" ? "Run" : "Run again", !a.approved, run))))
+      .children(a.command.split("\n").map((l) => mono(l, idle && !a.approved ? t.foreground : t.muted)));
+    if (!a.here) out.child(div().text_size(11.5).text_color(t.dim).child("Only on this computer, not in a sandbox."));
+    else if (a.gone) out.child(div().text_size(11.5).text_color(t.dim).child("It isn't in the file any more, but still runs."));
+    else if (idle && !a.approved) out.child(div().text_size(11.5).text_color(t.blocked).child(`Not allowed yet. It would run ${a.where === "sandbox" ? "in the project's sandbox" : "on this computer, as you"}.`));
+    if (a.state === "stopping") out.child(div().text_size(11.5).text_color(t.dim).child("It's been sent Ctrl+C and may be cleaning up."));
+    const said = a.state === "done" || a.state === "stopped" ? lines.slice(-3) : lines;
+    if (said.length && a.state !== "idle" && a.state !== "unknown") out.child(v_flex().p(8).gap(1).rounded(6).bg(t.background).children(said.map((l) => div().min_w(0).truncate().font_family("JetBrains Mono").text_size(10.5).text_color(t.muted).child(l))));
+    return out;
+  };
+  const box = v_flex().gap(10).px(12).py(10).rounded(8).border(1).border_color(t.border).bg(t.surface)
+    .child(h_flex().gap(8).items_center().child(div().flex_1().text_size(13).font_semibold().child("Commands"))
+      .when(!p.error, (el) => el.child(ui.button("action-add", "Add", false, (cx) => { openActionForm(view, null); cx.notify(); }))));
+  if (p.actions?.error) box.child(div().text_size(12).text_color(t.ansi1).child(problemText(p.actions.error)));
+  if (!list.length && !p.actions?.error) box.child(div().text_size(11.5).text_color(t.dim).child("A button on the cards for each command that finishes by itself, such as the tests or a release."));
+  const asks = list.find((a) => a.here && !a.gone && !a.approved);
+  return box.children(list.map(row)).when(Boolean(asks), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(covers(asks, p))));
+}
+
+function actionForm(view, ui, s) {
+  const t = theme();
+  const f = view.actionForm;
+  const label = (text) => div().pt(4).text_size(11.5).text_color(t.dim).child(text);
+  return v_flex().gap(6)
+    .child(label("The button's name")).child(ui.field(f.name))
+    .child(label("The command, at the repo's root. It has to finish by itself, with nobody there to type an answer"))
+    .child(ui.field(f.command).font_family("JetBrains Mono"))
+    .child(label("Ask this before every run (optional)")).child(ui.field(f.confirm))
+    .child(h_flex().pt(6).gap(8).items_center().child(ui.toggle("action-sandbox", f.sandbox, (cx) => { f.sandbox = !f.sandbox; cx.notify(); }))
+      .child(div().text_size(12.5).child("Also in sandboxes")))
+    .when(Boolean(view.projectError), (el) => el.child(div().pt(6).text_size(12).text_color(t.ansi1).child(view.projectError)))
+    .child(h_flex().pt(10).gap(8)
+      .when(Boolean(f.was), (el) => el.child(ui.button("action-remove", "Remove", false, (cx) => view.projectAct(cx, s, "save", ["rm-action", f.was.name], () => { view.actionForm = null; }))))
+      .child(div().flex_1())
+      .child(ui.button("action-cancel", "Cancel", false, (cx) => { view.actionForm = null; view.projectError = null; cx.notify(); }))
+      .child(ui.button("action-save", busyWith(s) === "save" ? "Saving…" : "Save", true, (cx) => saveAction(view, cx, s))));
 }
 
 function form(view, ui, s) {
