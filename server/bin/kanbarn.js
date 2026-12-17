@@ -32,7 +32,15 @@ kanbarn routines [ls] [--json]   the routines: a command or prompt typed into a 
 kanbarn routines add --name <n> --when "<cron>" --card <tab id> --prompt <text> [--card-name <n>] [--clear on|off]
 kanbarn routines edit <slug> [--name …] [--when …] [--card …] [--card-name …] [--prompt …] [--clear on|off] [--paused on|off]
 kanbarn routines run|rm <slug>   run one now (if its assistant is free), or delete it
-kanbarn routines when "<cron>"   what a schedule means, and its next times`;
+kanbarn routines when "<cron>"   what a schedule means, and its next times
+kanbarn project [show] [--dir <folder>] [--machine <sandbox machine>] [--json]
+                                 what a checkout's .kanbarn.yml sets, and whether its dev server is running
+kanbarn project start [--allow <id>] [--replace] | stop | output
+                                 the dev server; --allow lets the command "show" gave that id run, for this repo
+kanbarn project turn run on|off
+kanbarn project set-card github|pr|review|vscode on|off|default
+                                 whether its cards have that button; default follows Herdr's Settings > Look
+kanbarn project set-run '{"command": "npm run dev", "links": [{"name": "Web", "url": "http://localhost:5173"}]}'`;
 
 async function usage() {
   const [{ cachedUsage }, claudeUsage, codexUsage] = await Promise.all([
@@ -163,6 +171,43 @@ async function routinesCmd(sub = 'ls') {
   throw new Error(USAGE);
 }
 
+async function projectCmd(sub = 'show') {
+  const P = await import('../lib/project.js');
+  // Said, rather than quietly acting on the current folder of this computer instead.
+  for (const n of ['dir', 'machine', 'allow']) {
+    const i = rest.findIndex((a) => a === `--${n}` || a.startsWith(`--${n}=`));
+    if (i >= 0 && (rest[i].includes('=') || !rest[i + 1] || rest[i + 1].startsWith('--'))) throw new Error(`Give --${n} its value after a space`);
+  }
+  const dir = flag('dir') ?? process.cwd();
+  const machine = flag('machine') ?? null;
+  // What the board asks, for all its cards at once: [{dir, machine}] in, the same order out.
+  if (sub === 'cards') return out(await P.view(JSON.parse(rest[1])), (v) => JSON.stringify(v, null, 2));
+  if (sub === 'show' || sub.startsWith('--')) {
+    return out((await P.view([{ dir, machine }]))[0], (v) => {
+      if (!v) return "Kanbarn can't see that folder from here.";
+      const at = (p) => `${p.line ? `line ${p.line}: ` : ''}${p.message}`;
+      const r = v.run;
+      const quoted = (a) => (/^[\w./:@-]+$/.test(a) ? a : process.platform === 'win32' ? `"${a}"` : `'${a.replaceAll("'", "'\\''")}'`);
+      const to = `--dir ${quoted(dir)}${machine ? ` --machine ${quoted(machine)}` : ''}`;
+      if (v.gone) return `${v.root} isn't there any more, but its dev server still runs: kanbarn project stop ${to}`;
+      return [v.file + (v.exists ? '' : ' (not there yet)'), v.error && `BROKEN ${at(v.error)}`, ...v.warnings.map((w) => `warning: ${at(w)}`), v.server.why,
+        r && `run: ${r.error ? `BROKEN ${at(r.error)}` : `${r.on ? 'on' : 'off'}, ${v.server.state}`}`,
+        r?.command && `  ${r.command}${r.approved ? '' : `\n  not allowed yet; to allow and start it: kanbarn project start ${to} --allow ${r.approval}`}`,
+        ...(r?.links ?? []).map((l) => `  ${l.name}: ${l.opens.url ?? l.opens.why}`),
+        v.card && `card: ${v.card.error ? `BROKEN ${at(v.card.error)}` : ['github', 'pr', 'review', 'vscode'].map((k) => `${k} ${{ true: 'on', false: 'off' }[v.card[k]] ?? 'default'}`).join(', ')}`].filter(Boolean).join('\n');
+    });
+  }
+  if (sub === 'start') return out(await P.start(dir, machine, { allow: flag('allow') ?? null, replace: rest.includes('--replace') }), (v) => `Running: hc read ${v.address}`);
+  if (sub === 'stop') return out(await P.stop(dir, machine), () => 'Stopped.');
+  if (sub === 'look') return out(await P.look(dir, machine), (v) => JSON.stringify(v, null, 2)); // what the board's dialog asks
+  if (sub === 'output') return out(await P.output(dir, machine), (v) => v.join('\n'));
+  if (sub === 'turn' && ['on', 'off'].includes(rest[2])) return out(P.turn(dir, machine, rest[1], rest[2] === 'on'), (v) => `Saved ${v.file}.`);
+  const states = { on: true, off: false, default: null };
+  if (sub === 'set-card' && Object.hasOwn(states, rest[2] ?? '')) return out(P.saveCard(dir, machine, rest[1], states[rest[2]]), (v) => `Saved ${v.file}.`);
+  if (sub === 'set-run') return out(P.saveRun(dir, machine, JSON.parse(rest[1])), (v) => `Saved ${v.file}.`);
+  throw new Error(USAGE);
+}
+
 async function fixCmd() {
   const F = await import('../lib/fix.js');
   const names = rest.filter((a) => !a.startsWith('--'));
@@ -185,6 +230,7 @@ try {
   else if (cmd === 'logout') { await SIGN_INS[rest[0]]?.logout(); console.log('Signed out.'); }
   else if (cmd === 'sandbox') await sandbox(rest[0]);
   else if (cmd === 'routines') await routinesCmd(rest[0]);
+  else if (cmd === 'project') await projectCmd(rest[0]);
   else if (cmd === 'fix') await fixCmd();
   else if (cmd === 'doctor') {
     const d = await import('../lib/doctor.js');

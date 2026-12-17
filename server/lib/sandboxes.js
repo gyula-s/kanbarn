@@ -94,6 +94,35 @@ function checkDir(dir) {
   return d;
 }
 
+// Every folder a sandbox was ever given, kept after the sandbox is gone: what it wrote there stays, git settings included.
+const SHARED_FOLDERS = path.join(DATA_DIR, 'sandbox-folders');
+const ownName = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+
+// One line each: {dir, ino}, the second to know it by when it's been moved. (Not its creation time: a sandbox can change it.) Throws when it can't be read.
+const sharedFolders = () => {
+  try { return fs.readFileSync(SHARED_FOLDERS, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((l) => (typeof l === 'string' ? { dir: l } : l)); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+};
+const inoOf = (p) => fs.statSync(p, { throwIfNoEntry: false })?.ino;
+function rememberFolder(dir) {
+  const line = JSON.stringify({ dir, ino: inoOf(dir) });
+  try { if (sharedFolders().some((l) => JSON.stringify(l) === line)) return; } catch { /* added all the same */ }
+  fs.appendFileSync(SHARED_FOLDERS, `\n${line}\n`, { mode: 0o600 }); // on its own line, even after one cut short
+}
+
+/** Whether a sandbox can write in any of these places, or ever could. Each is taken as it is, with no link followed. */
+export function sharedWith(places) {
+  const folders = [...sharedFolders(), ...Object.values(load())].map(({ dir, ino }) => ({ dir: ownName(dir), ino }));
+  return places.some((p) => {
+    const ino = inoOf(p);
+    return folders.some((f) => within(p, f.dir) || (f.ino && f.ino === ino));
+  });
+}
+
+/** The command a sandbox's assistant starts with. */
+export const argvOf = ({ agent, shared }) => ['kanbarn-run', ...(agent === 'codex'
+  ? ['codex', '--no-alt-screen']
+  : ['claude', ...(shared ?? fs.existsSync(SHARED_DIR) ? ['--plugin-dir', `${SHARED_IN_CONTAINER}/plugin`] : [])])];
+
 export async function sandboxEnv(id, record) {
   return {
     TERM: 'xterm-256color',
@@ -162,14 +191,15 @@ export async function create({ dir, agent = 'claude', awsProfile = null }) {
   const id = crypto.randomBytes(4).toString('hex');
   const records = load();
   const slug = pickSlug(folder, id, records);
-  const record = { id, slug, dir: folder, agent, awsProfile: awsProfile || null, createdAt: new Date().toISOString() };
+  const record = { id, slug, dir: folder, agent, awsProfile: awsProfile || null, shared: fs.existsSync(SHARED_DIR), createdAt: new Date().toISOString() };
+  rememberFolder(folder); // first, so there's never a sandbox whose folder isn't known
   // Saved before the container starts: its entrypoint asks the broker straight away.
   save({ ...records, [id]: record });
   const container = containerName(id);
   const machine = machineName(id);
   try {
     const { envFile, shellFile } = await writeEnvFiles(id, record);
-    const shared = fs.existsSync(SHARED_DIR) ? real(SHARED_DIR) : null;
+    const shared = record.shared ? real(SHARED_DIR) : null;
     await router.ensureNetwork();
     const run = await cmd('docker', [
       'run', '-d', '--init', '--name', container, '--label', 'kanbarn=sandbox',
@@ -186,9 +216,7 @@ export async function create({ dir, agent = 'claude', awsProfile = null }) {
     const add = await cmd('hc', ['machine', 'add', '--via', `docker exec -i ${container} sh -c`, '--name', machine, '--install', '--json'], { timeout: 5 * 60_000 });
     if (!add.ok) throw fail(`hc machine add: ${add.stderr || add.stdout}`, 500);
     // kanbarn-run takes the broker's latest sign-ins first, so one made after the sandbox started still counts.
-    const argv = ['kanbarn-run', ...(agent === 'codex'
-      ? ['codex', '--no-alt-screen']
-      : ['claude', ...(shared ? ['--plugin-dir', `${SHARED_IN_CONTAINER}/plugin`] : [])])];
+    const argv = argvOf(record);
     const warning = await routing;
     return { ...record, container, machine, argv, url: router.urlPattern(slug), ...(warning && { warning }) };
   } catch (err) {
@@ -205,9 +233,13 @@ export async function remove(id) {
   for (const ext of ['env', 'sh']) fs.rmSync(path.join(RUN_DIR, `${id}.${ext}`), { force: true });
   const records = load();
   const existed = id in records;
+  // One made before these were kept. Failing that mustn't leave its key valid, so it's said after.
+  let unkept = null;
+  try { if (existed) rememberFolder(records[id].dir); } catch (e) { unkept = e; }
   delete records[id];
   save(records);
   if (!existed) throw fail(`No sandbox ${id}`, 404);
+  if (unkept) throw fail(`The sandbox is gone, but its folder couldn't be noted: ${unkept.message}`, 500);
 }
 
 export async function list() {

@@ -41,9 +41,9 @@ layout stays as it was, and Ctrl+Shift+L switches back.
 
 - **Update:** press **↑ Update** in the title bar when it shows, or `git pull` and run the installer again.
 - **Remove:** delete `layouts/kanbarn.json`, `layouts/kanbarn.svg` and `mods/kanbarn/` from Herdr's folder, stop the server with
-  `hc kill kanbarn-server`, and delete `~/.kanbarn` (sandbox records, the broker's sign-ins and your routines). If
-  you used sandboxes, also remove the router and its network: `docker rm -f kanbarn-router` and
-  `docker network rm kanbarn-sandboxes`.
+  `hc kill kanbarn-server`, stop any dev server still running from its card (or `hc kill` each `kbdev-…` in `hc ls`), and delete `~/.kanbarn` (sandbox records, the broker's sign-ins, your routines and the
+  commands you've allowed). If you used sandboxes, also remove the router and its network:
+  `docker rm -f kanbarn-router` and `docker network rm kanbarn-sandboxes`.
 - **Herdr's folder** is `~/.config/herdr-app`, or `$HERDR_APP_HOME` when that's set. The installers copy into it
   rather than link: Herdr reloads what changes in its own folder, but doesn't see edits made through a link.
 - The installers also run `npm install` in `server/`, and write `mods/kanbarn/kanbarn.json` with where this checkout
@@ -73,6 +73,8 @@ layout stays as it was, and Ctrl+Shift+L switches back.
   ahead or past 90%. Hover for when you'd run out at this rate.
 - **Routines** (top right): commands typed into a card's session on a schedule; see [Routines](#routines).
 - **Reviews** (top right): PRs waiting for your review and your own open ones, in the reviewer.
+- **Project settings** (**⚙ Project** on an open session, or a card's **⋯**): a Start button for the project's dev
+  server and links to what it serves; see [Project settings](#project-settings).
 - **Drag cards** between lanes, or up and down within one. The order is kept.
 - **Lanes:** **+ Add lane** at the end of the board. Double-click a lane's name to rename it. Its **⋯** moves it,
   adds a lane after it, makes it where new sessions start, or deletes it (its cards move to the lane before).
@@ -83,6 +85,8 @@ layout stays as it was, and Ctrl+Shift+L switches back.
 In **Settings → Look**, while the board is shown:
 
 - **Cards:** *Full*, or *Compact* (just the name and status).
+- **GitHub, PR, Review and VS Code button on cards:** *Show* (the default) or *Hide* each, for every project that
+  doesn't say itself in its [Project settings](#project-settings). Without the PR button, cards don't show a PR's status.
 - **Session panel width:** *Drag* (keeps the width you drag it to), *Narrow* or *Wide*.
 - **PR links from terminals:** where a GitHub PR link opens when you Cmd-click (Ctrl-click) it in a terminal:
   *GitHub* (the default) or *Kanbarn reviewer*.
@@ -91,10 +95,12 @@ Light, dark and colours come from Herdr's own **Theme** settings.
 
 ### What the board runs
 
-As you, on your machine: `gh` (to look up PRs, list your repos and clone), `git` (to read a folder's GitHub remote
-and check a folder before cloning), `hc read` (to show what a waiting agent asks), `herdr-app do` (to start sessions), `code` (Open in VS Code),
-your system's open command for links, and `node server/bin/kanbarn.js` from this checkout (the server, usage, sandboxes).
-It reads no files outside Herdr's folder except `~/.kanbarn/web-token`, to open the reviewer signed in.
+As you, on your machine: `gh` (to look up PRs, list your repos and clone), `git` (to read a folder's GitHub remote,
+check a folder before cloning, and tell which repo a project's settings and dev servers belong to), `hc read` (to show what a waiting agent asks), `herdr-app do` (to start sessions), `code` (Open in VS Code),
+your system's open command for links, and `node server/bin/kanbarn.js` from this checkout (the server, usage, sandboxes, projects).
+That last one reads the `.kanbarn.yml` at the root of each card's checkout, and once you've allowed a project's command
+and pressed Start, runs it under `hc`: [Project settings](#project-settings). The board itself reads no files outside
+Herdr's folder except `~/.kanbarn/web-token`, to open the reviewer signed in.
 
 ## The PR reviewer
 
@@ -151,6 +157,56 @@ card: tbc1f9850fa94f7f83381ac9eed7281301
 ---
 /school-briefing
 ```
+
+## Project settings
+
+A repo can say what its cards do, in a `.kanbarn.yml` at its root. Open it with **⚙ Project** on an open session, or
+**Project settings…** on a card's **⋯**. **Set up with Claude** (or Codex, on a Codex card or where only
+that is installed) starts a session that reads the repo and fills the file
+in; **Fill it in myself** gives you a form. It has two sections, both optional:
+
+```yaml
+# The dev server: gives the card Start and Stop, and a button for each link.
+run:
+  command: npm run dev
+  links:
+    Web: http://localhost:5173
+    Admin: http://localhost:8001
+
+# What this project's cards show.
+card:
+  vscode: false
+```
+
+- **On the card:** **▶ Start**, **Stop** while it runs, and the first three links (the rest are in the dialog). Links on
+  localhost light up while the server runs. If it stops by itself the card says so, and the dialog has its last output.
+- **The switch** adds `enabled: false`, which hides the section and keeps its settings. Kanbarn changes only the
+  setting you touched, so your comments and layout stay (a setting you remove takes the comment on its own line with
+  it); what it can't change safely it asks you to change by hand.
+- **Buttons on cards:** `github`, `pr`, `review` and `vscode` each show (`true`) or hide (`false`) that button on this
+  project's cards. One left out (**Default** in the dialog) follows **Settings → Look**, which is for every project.
+  What you hide is still in a card's **⋯**.
+- **Every checkout:** the file is part of the repo, so commit it, and each checkout has it once it pulls. Cards read
+  it again every 10 seconds.
+- **Allowing a command:** a repo's file can name any command, so nothing runs until you've seen that command and pressed
+  **Allow and start**, and again when it changes. Kanbarn doesn't check the scripts a command calls. What you allowed is
+  kept in `~/.kanbarn/approvals/`. Allowing it covers:
+  - on your computer, every checkout of the repo (by its `origin`), and the repo's sandboxes;
+  - in a sandbox, the repo's sandboxes, but not your computer;
+  - only that folder (on your computer, its worktrees too) when the repo has no `origin`;
+  - only that folder, on your computer, when a sandbox was ever given it, or the checkout it's a worktree of: a sandbox
+    can change what's in it, `origin` included. A folder is still known after you move it, but not a copy of it or
+    something moved out of it, nor one whose sandbox was removed before Kanbarn kept track of this.
+- **The command** runs at the repo's root, in your login shell (`cmd` on Windows, `bash` in a sandbox), and has to keep
+  running: one that starts something in the background and returns shows as ended. What's set up only for interactive
+  shells (nvm in `.zshrc`, say) isn't there, so load it in the command.
+- **One at a time:** if another checkout of the repo already runs its server on this computer, Start offers to stop
+  that one first, since both would want the same port.
+- **In a sandbox** it runs in the sandbox, and localhost links open at the sandbox's own address (`http://` only; bind
+  to 0.0.0.0).
+- **It keeps running** with the window closed, and stops when you end the checkout's last session from its card.
+
+In a terminal: `node bin/kanbarn.js project` in `server/`, with `--dir <folder>`.
 
 ## Health
 
