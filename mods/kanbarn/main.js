@@ -64,7 +64,7 @@ const FOLDERS_MS = 10_000;
 const QUIET_READ_MS = 30_000;
 const QUIET_TOLD = "kanbarn.quietTold"; // terminal -> the last write it was already notified about
 const PRESSED = "30"; // how strongly a pressed button is tinted with the text color
-const LIT_MS = 150; // a quick click still shows as a blink; longer looks as if the click is stuck
+const LIT_MS = 60; // a quick click still shows as a blink; longer looks as if the click is stuck
 const PR_COLORS = { OPEN: "#53cf91", DRAFT: "#8a898e", MERGED: "#a690e8", CLOSED: "#e0707f" };
 const PR_COLORS_LIGHT = { OPEN: "#1a7f37", DRAFT: "#59636e", MERGED: "#8250df", CLOSED: "#cf222e" };
 const isLight = (color) => /^#[0-9a-f]{6}/i.test(color ?? "") && [1, 3, 5].reduce((n, i) => n + parseInt(color.slice(i, i + 2), 16), 0) > 382;
