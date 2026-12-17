@@ -98,6 +98,38 @@
         }
       ]
     },
+    "your_turn": {
+      "kind": "choice",
+      "label": "Your turn on cards",
+      "description": "How long an agent that stopped has waited for you, also once you've looked at it. A project's own settings (⚙ Project on an open session) win over this.",
+      "default": "show",
+      "choices": [
+        {
+          "value": "show",
+          "label": "Show"
+        },
+        {
+          "value": "hide",
+          "label": "Hide"
+        }
+      ]
+    },
+    "quiet": {
+      "kind": "choice",
+      "label": "Gone quiet on cards",
+      "description": "Says on the card, and in a notification, when a working Claude has logged nothing for 5 minutes. A project's own settings (⚙ Project on an open session) win over this.",
+      "default": "show",
+      "choices": [
+        {
+          "value": "show",
+          "label": "Show"
+        },
+        {
+          "value": "hide",
+          "label": "Hide"
+        }
+      ]
+    },
     "panel": {
       "kind": "choice",
       "label": "Session panel width",

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
-import { parse, removeAction, setAction, setCard, setEnabled, setRun } from '../lib/project-file.js';
+import { CARD_KEYS, parse, removeAction, setAction, setCard, setEnabled, setRun } from '../lib/project-file.js';
 
 const FILE = `# Ours, laid out by hand.
 
@@ -111,7 +112,7 @@ test('refuses what it cannot change safely, and leaves a broken file alone', () 
 
 test('what the cards show: on, off, or left to Herdr', () => {
   assert.equal(parse(FILE).card, null);
-  assert.deepEqual(parse('card:\n').card, { github: null, pr: null, review: null, vscode: null, error: null });
+  assert.deepEqual(parse('card:\n').card, { github: null, pr: null, review: null, vscode: null, your_turn: null, quiet: null, error: null });
   assert.equal(parse('card:\n  vscode: maybe\n').card.error.line, 2);
   assert.match(parse('card: no\n').card.error.message, /vscode/);
   assert.equal(parse('card:\n  vscod: true\n').warnings[0].line, 2);
@@ -134,7 +135,7 @@ test('what the cards show: on, off, or left to Herdr', () => {
 test("each of a card's buttons is its own setting", () => {
   let file = '';
   for (const key of ['github', 'pr', 'review', 'vscode']) file = setCard(file, key, key === 'pr');
-  assert.deepEqual(parse(file).card, { github: false, pr: true, review: false, vscode: false, error: null });
+  assert.deepEqual(parse(file).card, { github: false, pr: true, review: false, vscode: false, your_turn: null, quiet: null, error: null });
   file = setCard(file, 'github', null);
   assert.match(file, /card:\n {2}pr: true\n {2}review: false\n {2}vscode: false\n$/);
   for (const key of ['pr', 'review', 'vscode']) file = setCard(file, key, null);
@@ -352,4 +353,11 @@ test('what a command cannot be is refused', () => {
   assert.throws(() => setAction(ACTS, null, { ...a, name: '-x' }), /start with a -/);
   const lines = 'actions:\n  A:\n    command: |\n      one\n      two\n';
   assert.throws(() => setAction(lines, 'A', a), /by hand/);
+});
+
+test('what the agent is up to is set like a button, and every setting of a card has its default in Settings > Look', () => {
+  const file = setCard(setCard('', 'your_turn', false), 'quiet', true);
+  assert.deepEqual([parse(file).card.your_turn, parse(file).card.quiet, parse(file).warnings], [false, true, []]);
+  const { options } = JSON.parse(fs.readFileSync(new URL('../../layouts/kanbarn.json', import.meta.url), 'utf8'));
+  for (const key of CARD_KEYS) assert.equal(options[key]?.default, 'show', key);
 });

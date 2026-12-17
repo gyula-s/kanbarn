@@ -148,9 +148,10 @@ export const hasProject = here;
 
 // Herdr's Settings → Look, for every project that doesn't say itself.
 const byDefault = (key) => (layoutOptions()?.[key] ?? "show") === "show";
-/** Whether cards have a button ("github", "pr", "review" or "vscode"): its project's own setting, or else Herdr's. */
-export const showsButton = (s, key) => projectOf(s)?.card?.[key] ?? byDefault(key);
+/** Whether a card shows something (a button: "github", "pr", "review" or "vscode"; or "your_turn" or "quiet"): its project's own setting, or else Herdr's. */
+export const shows = (s, key) => projectOf(s)?.card?.[key] ?? byDefault(key);
 const BUTTONS = [["github", "GitHub"], ["pr", "PR and its status"], ["review", "Review (Kanbarn's reviewer)"], ["vscode", "VS Code"]];
+const NOTES = [["your_turn", "Your turn, and for how long"], ["quiet", "Gone quiet, with a notification"]];
 
 /** Reads every card's project into shared state, or only the card `one`. Whether it did: not when it was overtaken. */
 async function refresh(sessions, one = null) {
@@ -362,7 +363,7 @@ actions:
 
 # What this project's cards show. Leave this section out unless I ask for it.
 card:
-  vscode: false                  # whether cards have the VS Code button; github, pr and review work the same. Left out, Herdr's Settings > Look decides
+  vscode: false                  # whether cards have the VS Code button; github, pr, review, your_turn and quiet work the same. Left out, Herdr's Settings > Look decides
 
 1. Read the repo (README, package scripts, compose files, launch settings) to find how it's started for development and which address each part opens at: web, admin, API docs, Storybook and so on.
 2. Write .kanbarn.yml with a short comment on each section, and no settings beyond the ones above.
@@ -562,8 +563,10 @@ function cardSection(view, ui, s, p) {
   return v_flex().gap(8).px(12).py(10).rounded(8).border(1).border_color(t.border).bg(t.surface)
     .child(div().text_size(13).font_semibold().child("Buttons on cards"))
     .children(BUTTONS.map(row))
+    .child(div().text_size(13).font_semibold().child("What the agent is up to"))
+    .children(NOTES.map(row))
     .when(Boolean(p.card?.error), (el) => el.child(div().text_size(12).text_color(t.ansi1).child(problemText(p.card?.error ?? {}))))
-    .child(div().text_size(11.5).text_color(t.dim).child("Default follows Herdr's Settings → Look. What you hide stays in a card's ⋯ menu."));
+    .child(div().text_size(11.5).text_color(t.dim).child("Default follows Herdr's Settings → Look. A button you hide stays in a card's ⋯ menu."));
 }
 
 const stopButton = (view, ui, s) => ui.button("run-stop", busyWith(s) === "stop" ? "Stopping…" : "Stop", false, (cx) => view.projectAct(cx, s, "stop", ["stop"]));
