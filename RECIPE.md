@@ -41,7 +41,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
      sandbox), the folder's name in 11px JetBrains Mono `muted` (its whole path in the tooltip; clicking it shows the
      folder in Finder, or opens it) and the branch in `dim` ("⎇ feat/x").
   5. Under a 1px `border` line, buttons: 22px tall, 11.5px `muted` text, no border, `raised` on hover, always visible,
-     wrapping. Pressed, and for 0.6s after a click, a button is tinted 19% with `foreground` (the PR pill more strongly with
+     wrapping. Pressed, and for 0.15s after a click, a button is tinted 19% with `foreground` (the PR pill more strongly with
      its own color). Every other button changes while pressed. With a PR, "Review" opens it in Kanbarn's reviewer; "GitHub ↗" (the branch's page on GitHub, from the
      folder's `origin` remote) and "VS Code" (this machine only). These and the PR are each hidden by the project's
      `card: github|pr|review|vscode`, or else by its *… button on cards* option; the card's ⋯ menu always has them.

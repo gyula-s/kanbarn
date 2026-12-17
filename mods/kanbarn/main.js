@@ -64,7 +64,7 @@ const FOLDERS_MS = 10_000;
 const QUIET_READ_MS = 30_000;
 const QUIET_TOLD = "kanbarn.quietTold"; // terminal -> the last write it was already notified about
 const PRESSED = "30"; // how strongly a pressed button is tinted with the text color
-const LIT_MS = 600; // a card's button stays lit this long after a click: what it opens can take a moment
+const LIT_MS = 150; // a quick click still shows as a blink; longer looks as if the click is stuck
 const PR_COLORS = { OPEN: "#53cf91", DRAFT: "#8a898e", MERGED: "#a690e8", CLOSED: "#e0707f" };
 const PR_COLORS_LIGHT = { OPEN: "#1a7f37", DRAFT: "#59636e", MERGED: "#8250df", CLOSED: "#cf222e" };
 const isLight = (color) => /^#[0-9a-f]{6}/i.test(color ?? "") && [1, 3, 5].reduce((n, i) => n + parseInt(color.slice(i, i + 2), 16), 0) > 382;
@@ -713,7 +713,7 @@ export default class Kanbarn extends View {
       .when(Boolean(s.branch), (el) => el.child(mono(div()).id(`branch-${s.id}`).min_w(0).truncate().text_color(t.dim).tooltip(s.branch).child(`⎇ ${s.branch}`)));
   }
 
-  // Keeps a clicked button lit for a moment, so that a quick click shows too.
+  // Blinks a clicked button, so that a quick click shows too.
   light(id, cx) {
     this.lit = id;
     const n = this.litCount = (this.litCount ?? 0) + 1;
