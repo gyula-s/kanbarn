@@ -49,6 +49,24 @@ layout stays as it was, and Ctrl+Shift+L switches back.
 - The installers also run `npm install` in `server/`, and write `mods/kanbarn/kanbarn.json` with where this checkout
   is, so the board can start the server from it. Keep the checkout where it is, or install again after moving it.
 
+## Your first five minutes
+
+1. **Check the title bar.** It should say **✓ Healthy**. If it says **⚠ N to fix**, click it: each problem comes with its
+   fix. You can skip what you won't use, such as Docker when you don't want sandboxes.
+2. **Start a session.** Press **New session**, give it a name and a folder, and pick Claude or ChatGPT (Codex). Its card
+   appears in the first lane. Click the card to open its terminal, and the board to close it again.
+3. **Make the lanes yours.** Double-click a lane's name to rename it, press **+ Add lane** for another, and drag cards
+   along as the work moves. A card that needs you pulses and shows the question.
+4. **Give a project its buttons.** On a card's **⋯**, pick **Project settings…**, then **Set up with Claude**. It
+   writes a `.kanbarn.yml` that gives the project's cards a Start button and links: [Project settings](#project-settings).
+
+When you want more:
+
+- **The same prompt every morning:** give a card a [routine](#routines).
+- **An assistant that can't touch the rest of your computer:** start the session in a
+  [sandbox](#sandboxed-sessions-preview).
+- **Reviewing pull requests:** press **Reviews**, or **Review** on a card: [The PR reviewer](#the-pr-reviewer).
+
 ## Using it
 
 - **New session** (top right): a name, a folder, the assistant and the lane it starts in.
@@ -67,6 +85,9 @@ layout stays as it was, and Ctrl+Shift+L switches back.
 - **On each card:** its branch, its folder (click to show it in Finder or your file manager), and buttons for its
   **PR** (number and state: green open, grey draft, purple merged, red closed), **Review** (the PR in Kanbarn's
   reviewer), its branch on **GitHub**, and **VS Code**.
+- **Health** (top right): **✓ Healthy**, or how many things to fix, or **↑ Update**; see [Health](#health).
+- **Sign-ins** (top right): the accounts sandboxes use, apart from your own logins. A session gets a sandbox with
+  **In a sandbox** in New session; see [Sandboxed sessions](#sandboxed-sessions-preview).
 - **Usage** (top right): your Claude plan's 5-hour and 7-day windows, and ChatGPT's when Codex is signed in, read
   every 5 minutes (the endpoints refuse frequent reads). The tick
   is even pace for the time gone; *+N* means you're N points ahead of it. Amber when ahead or past 70%, red when far
@@ -99,7 +120,10 @@ As you, on your machine: `gh` (to look up PRs, list your repos and clone), `git`
 check a folder before cloning, and tell which repo a project's settings and dev servers belong to), `hc read` (to show what a waiting agent asks), `herdr-app do` (to start sessions), `code` (Open in VS Code),
 your system's open command for links, and `node server/bin/kanbarn.js` from this checkout (the server, usage, sandboxes, projects).
 That last one reads the `.kanbarn.yml` at the root of each card's checkout, and once you've allowed a project's command
-and pressed Start, runs it under `hc`: [Project settings](#project-settings). The board itself reads no files outside
+and pressed Start, runs it under `hc`: [Project settings](#project-settings). Health runs each tool it checks
+(`claude --version` and the like) and, every hour, `git fetch` in Kanbarn's own checkout to look for an update. Only when you press
+them, **Update** runs `git pull --ff-only` and the installer there, and **Fix** the installer or a restart of Kanbarn's server:
+[Health](#health). The board itself reads no files outside
 Herdr's folder except `~/.kanbarn/web-token`, to open the reviewer signed in.
 
 ## The PR reviewer
@@ -189,14 +213,8 @@ card:
 - **Every checkout:** the file is part of the repo, so commit it, and each checkout has it once it pulls. Cards read
   it again every 10 seconds.
 - **Allowing a command:** a repo's file can name any command, so nothing runs until you've seen that command and pressed
-  **Allow and start**, and again when it changes. Kanbarn doesn't check the scripts a command calls. What you allowed is
-  kept in `~/.kanbarn/approvals/`. Allowing it covers:
-  - on your computer, every checkout of the repo (by its `origin`), and the repo's sandboxes;
-  - in a sandbox, the repo's sandboxes, but not your computer;
-  - only that folder (on your computer, its worktrees too) when the repo has no `origin`;
-  - only that folder, on your computer, when a sandbox was ever given it, or the checkout it's a worktree of: a sandbox
-    can change what's in it, `origin` included. A folder is still known after you move it, but not a copy of it or
-    something moved out of it, nor one whose sandbox was removed before Kanbarn kept track of this.
+  **Allow and start**, and again when it changes. Kanbarn doesn't check the scripts a command calls. Usually once covers
+  every checkout of the repo; [the exact rules](#what-allowing-a-command-covers) are below.
 - **The command** runs at the repo's root, in your login shell (`cmd` on Windows, `bash` in a sandbox), and has to keep
   running: one that starts something in the background and returns shows as ended. What's set up only for interactive
   shells (nvm in `.zshrc`, say) isn't there, so load it in the command.
@@ -207,6 +225,17 @@ card:
 - **It keeps running** with the window closed, and stops when you end the checkout's last session from its card.
 
 In a terminal: `node bin/kanbarn.js project` in `server/`, with `--dir <folder>`.
+
+### What allowing a command covers
+
+What you allowed is kept in `~/.kanbarn/approvals/`. It covers:
+
+- on your computer, every checkout of the repo (by its `origin`), and the repo's sandboxes;
+- in a sandbox, the repo's sandboxes, but not your computer;
+- only that folder (on your computer, its worktrees too) when the repo has no `origin`;
+- only that folder, on your computer, when a sandbox was ever given it, or the checkout it's a worktree of: a sandbox
+  can change what's in it, `origin` included. A folder is still known after you move it, but not a copy of it or
+  something moved out of it, nor one whose sandbox was removed before Kanbarn kept track of this.
 
 ## Health
 
