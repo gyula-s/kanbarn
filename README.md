@@ -99,7 +99,9 @@ When you want more:
 - **Drag cards** between lanes, or up and down within one. The order is kept.
 - **Lanes:** **+ Add lane** at the end of the board. Double-click a lane's name to rename it. Its **⋯** moves it,
   adds a lane after it, makes it where new sessions start, or deletes it (its cards move to the lane before).
-- **Needs you:** a card whose agent is waiting on you pulses, and shows the question on its screen.
+- **Needs you:** a card whose agent is waiting on you pulses, and shows the question on its screen and for how long.
+- **Your turn:** an agent that has stopped waits for its next instruction, and its card says for how long. Looking at it
+  doesn't clear that; only giving it more to do does. The title bar counts these.
 
 ### Options
 
