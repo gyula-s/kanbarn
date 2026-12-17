@@ -59,16 +59,20 @@ const PR_TTL_MS = 60_000;
 const PR_MAX = 200;
 const TICK_MS = 5000;
 const FOLDERS = "kanbarn.folders"; // terminal -> {from, cwd, branch}: where a Claude that left its first folder is now
+const NOTES = "kanbarn.notes"; // terminal -> {msg, shell}: what its agent said last, and whether a command a Claude started still runs
 const FOLDERS_MS = 10_000;
 const QUIET_READ_MS = 30_000;
 const QUIET_TOLD = "kanbarn.quietTold"; // terminal -> the last write it was already notified about
 const PR_COLORS = { OPEN: "#53cf91", DRAFT: "#8a898e", MERGED: "#a690e8", CLOSED: "#e0707f" };
+const PR_COLORS_LIGHT = { OPEN: "#1a7f37", DRAFT: "#59636e", MERGED: "#8250df", CLOSED: "#cf222e" };
+const isLight = (color) => /^#[0-9a-f]{6}/i.test(color ?? "") && [1, 3, 5].reduce((n, i) => n + parseInt(color.slice(i, i + 2), 16), 0) > 382;
 
 const findNode = (node, id) => (node?.id === id ? node : (node?.children ?? []).reduce((f, c) => f ?? findNode(c, id), null));
 const sideOpen = () => { const n = findNode(layout(), "side"); return Boolean(n && !n.hidden); };
 const spinner = (size, color) => svg(`mods/${MOD}/spinner.svg`).size(size).flex_none().text_color(color).spin(900);
 const expand = (p) => p.replace(/^~(?=\/|\\|$)/, home());
 const option = (key, fallback) => layoutOptions()?.[key] ?? fallback;
+const tint = (color, alpha) => (/^#[0-9a-f]{6}$/i.test(color) ? `${color}${alpha}` : color); // a theme color, see-through
 const compact = () => option("cards", "full") === "compact";
 
 function tildify(p) {
@@ -444,12 +448,12 @@ export default class Kanbarn extends View {
   // Where each Claude on this computer is now. If it can't be read, the cards keep what they had.
   readFolders(cx) {
     if (this.foldersReading) return;
-    const local = new Set(spaces().filter((s) => !s.machine).map((s) => s.id));
-    const list = agents().filter((a) => a.app === "claude-code" && local.has(a.space)).map((a) => a.address);
+    const list = agents().map((a) => a.address);
     this.foldersReading = true;
     cx.spawn(async (cx) => {
       try {
-        const next = list.length ? JSON.parse(await kanbarn(["folders", ...list, "--json"], 30_000)) : {};
+        const { folders: next, notes } = list.length ? JSON.parse(await kanbarn(["agents", ...list, "--json"], 30_000)) : { folders: {}, notes: {} };
+        if (JSON.stringify(notes) !== JSON.stringify(shared(NOTES) ?? {})) { setShared(NOTES, notes); cx.notify(); }
         if (JSON.stringify(next) !== JSON.stringify(shared(FOLDERS) ?? {})) { setShared(FOLDERS, next); this.reloadProjects(cx); cx.notify(); }
       } catch { /* as it was */ }
       this.foldersReading = false;
@@ -653,38 +657,65 @@ export default class Kanbarn extends View {
     input.focus();
   }
 
-  activity(s) {
+  // What a card's agent is up to: the pill's word and color, whether you've yet to see it, and since when.
+  state(s) {
     const t = theme();
-    const at = changedAt(s);
-    const line = (...parts) => parts.filter(Boolean).join(" · ");
-    const time = at ? dur(this.now - at) : "";
-    if (s.status === "blocked") {
-      return div().text_size(12).text_color(t.blocked).truncate().child(line("Needs you", time, this.asks[s.agent?.address]));
-    }
-    if (s.status === "working") {
-      const since = s.tab.working_since;
-      const q = shows(s, "quiet") ? quietNow(this.quiet, s) : null;
-      return h_flex().gap(6).items_center().child(spinner(11, t.working))
-        .child(div().min_w(0).truncate().text_size(12).text_color(q ? t.blocked : t.muted)
-          .child(line("Working", since && dur(this.now - since), q && `quiet for ${dur(this.now - q.since)}${q.tool ? ` (${q.tool})` : ""}`)));
-    }
-    if (yourTurn(s)) return div().text_size(12).text_color(t.done).truncate().child(line(s.status === "done" && "Finished", "Your turn", time));
-    if (s.status === "done") return div().text_size(12).text_color(t.done).child("Finished"); // without "your turn", until it's looked at
-    if (!s.agent) return div().text_size(12).text_color(t.dim).child(s.program?.shell ? "No agent · shell open" : s.program?.name ?? "");
+    if (s.status === "blocked") return { word: "Needs you", color: t.blocked, fresh: true, at: changedAt(s) };
+    if (s.status === "working") return { word: "Working", color: t.working, spins: true, at: s.tab.working_since };
+    if (yourTurn(s)) return { word: "Your turn", color: t.done, fresh: s.status === "done", at: changedAt(s) };
+    if (s.status === "done") return { word: "Finished", color: t.done, fresh: true }; // without "your turn", until it's looked at
+    if (!s.agent) return { word: s.program?.shell ? "Shell" : s.program?.name || "Terminal", color: t.dim };
     return null;
   }
 
-  location(s) {
+  // Filled until you've seen it, tinted after.
+  pill(state) {
     const t = theme();
-    if (!s.branch) return null;
-    return div().min_w(0).truncate().font_family("JetBrains Mono").text_size(11).text_color(t.muted).child(`⎇ ${s.branch}`);
+    return h_flex().flex_none().h(19).px(7).gap(5).rounded(10).items_center().bg(state.fresh ? state.color : tint(state.color, "24"))
+      .when(Boolean(state.spins), (el) => el.child(spinner(10, state.color)))
+      .child(div().text_size(11).font_semibold().text_color(state.fresh ? t.background : state.color).child(state.word));
+  }
+
+  // What's worth reading before opening the card: its question, or what its agent said last, and anything odd.
+  words(s) {
+    const t = theme();
+    const out = [];
+    const note = s.agent ? shared(NOTES)?.[s.agent.address] : null;
+    const text = (id, color, words, lines = 2) => div().id(`${id}-${s.id}`).w_full().max_h(17 * lines).overflow_hidden().whitespace_normal().line_height(1.4).text_size(12).text_color(color).tooltip(words).child(words);
+    if (s.status === "blocked" && this.asks[s.agent?.address]) out.push(text("ask", t.foreground, this.asks[s.agent.address], 3));
+    if (s.status === "working") {
+      const q = shows(s, "quiet") ? quietNow(this.quiet, s) : null;
+      if (q) out.push(text("quiet", t.blocked, `Quiet for ${dur(this.now - q.since)}${q.tool ? `, waiting for ${q.tool}` : ""}`));
+    }
+    if (!compact() && (s.status === "done" || s.status === "idle")) {
+      if (note?.msg) out.push(text("said", t.muted, note.msg));
+      if (note?.shell) out.push(text("shell", t.dim, "A command it started still runs"));
+    }
+    return out;
+  }
+
+  // Where it works, on one line: machine, folder and branch. The folder's whole path is in its tooltip.
+  place(s) {
+    const t = theme();
+    const mono = (el) => el.font_family("JetBrains Mono").text_size(11);
+    const name = s.cwd === home() ? "~" : s.cwd?.split(/[\\/]/).filter(Boolean).pop();
+    const path = `${tildify(s.cwd)}${s.cwd !== s.started ? ` · started in ${tildify(s.started)}` : ""}`;
+    return h_flex().w_full().min_w(0).gap(6).items_center()
+      .when(Boolean(s.space.machine), (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.raised).text_size(10.5).text_color(t.accent).child(isSandbox(s.space.machine) ? "⬢ sandbox" : `⬢ ${s.space.machine}`)))
+      .when(Boolean(name), (el) => el.child(mono(div()).id(`path-${s.id}`).flex_shrink_0().max_w(s.branch ? 120 : 240).truncate().text_color(t.muted)
+        .tooltip(s.space.machine ? path : `${path}\n${window()?.platform === "macos" ? "Show in Finder" : "Open the folder"}`)
+        .when(!s.space.machine, (el) => el.cursor_pointer().hover((st) => st.text_color(t.foreground))
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { cx.stop_propagation(); reveal(s.cwd); }))
+        .child(name)))
+      .when(Boolean(s.branch), (el) => el.child(mono(div()).id(`branch-${s.id}`).min_w(0).truncate().text_color(t.dim).tooltip(s.branch).child(`⎇ ${s.branch}`)));
   }
 
   // A small button on a card. It swallows the press, so it neither opens the card nor starts a drag.
   action(id, children, run, tip) {
     const t = theme();
-    return h_flex().id(id).flex_none().h(22).px(7).gap(5).rounded(6).items_center().border(1).border_color(t.input).bg(t.raised)
-      .text_size(11.5).text_color(t.foreground).cursor_pointer().hover((st) => st.bg(t.hover))
+    return h_flex().id(id).flex_none().h(22).px(6).gap(4).rounded(6).items_center()
+      .text_size(11.5).text_color(t.muted).cursor_pointer().hover((st) => st.bg(t.raised).text_color(t.foreground))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); run(cx); })
       .when(Boolean(tip), (el) => el.tooltip(tip))
@@ -702,26 +733,31 @@ export default class Kanbarn extends View {
     const t = theme();
     const { pr, repo } = this.onGithub(s);
     const out = [];
-    if (pr && shows(s, "pr")) {
-      out.push(this.action(`pr-${s.id}`, [
-        div().w(6).h(6).rounded(3).bg(PR_COLORS[pr.state] ?? t.dim),
-        div().child(`#${pr.number} ${pr.state.toLowerCase()}`),
-        div().text_color(t.muted).child("↗"),
-      ], () => openUrl(pr.url), pr.title ? `${pr.title}: open the PR on GitHub` : "Open the PR on GitHub"));
-    }
     const target = pr && prOf(pr.url);
     if (target && shows(s, "review")) out.push(this.action(`review-${s.id}`, [div().child("Review")], () => openReview(target).catch(report("Couldn't open the reviewer")), "Open the PR in Kanbarn's reviewer"));
     if (repo && shows(s, "github")) out.push(this.action(`gh-${s.id}`, [div().child("GitHub"), div().text_color(t.muted).child("↗")], () => openUrl(githubUrl(repo, s.branch)), `${repo}${s.branch ? ` at ${s.branch}` : ""} on GitHub`));
     if (s.cwd && !s.space.machine && shows(s, "vscode")) out.push(this.action(`code-${s.id}`, [div().child("VS Code")], () => exec("code", ["-n", s.cwd])));
     out.push(...projectActions(this, s, (...a) => this.action(...a), sessions));
-    return out.length ? h_flex().flex_wrap().gap(6).pt(3).children(out) : null;
+    return out.length ? h_flex().flex_wrap().gap(2).mx(-6).mt(2).pt(5).border_t(1).border_color(t.border).children(out) : null;
+  }
+
+  // The PR, in its state's color, beside the pill.
+  prChip(s) {
+    const { pr } = this.onGithub(s);
+    if (!pr || !shows(s, "pr")) return null;
+    const color = (isLight(theme().surface) ? PR_COLORS_LIGHT : PR_COLORS)[pr.state] ?? theme().dim;
+    return h_flex().id(`pr-${s.id}`).flex_none().h(19).px(7).gap(5).rounded(10).items_center().bg(tint(color, "1c")).cursor_pointer().hover((st) => st.bg(tint(color, "38")))
+      .tooltip(pr.title ? `${pr.title}: open the PR on GitHub` : "Open the PR on GitHub")
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); openUrl(pr.url); })
+      .child(div().text_size(11).text_color(color).child(`#${pr.number} ${pr.state.toLowerCase()}`));
   }
 
   glyph(s) {
     const t = theme();
     const p = s.program;
     if (p?.icon) return p.tint ? svg(p.icon).size(14).flex_none().text_color(t.muted) : image(p.icon).w(14).h(14).flex_none();
-    return div().w(14).h(14).flex_none();
+    return null;
   }
 
   card(s, isOpen, lane = null) {
@@ -729,16 +765,13 @@ export default class Kanbarn extends View {
     const d = this.drag;
     const lifted = d?.moved && d.id === s.id;
     const marker = d?.moved && lane && d.lane === lane && d.before === s.id && d.id !== s.id;
-    const color = { working: t.working, blocked: t.blocked, done: t.done, idle: yourTurn(s) ? t.done : t.idle }[s.status] ?? t.dim;
-    const dot = s.status === "blocked"
-      ? div().w(8).h(8).flex_none().rounded(4).bg(color).loop("opacity", { from: 0.35, to: 1, period: 1200 })
-      : div().w(8).h(8).flex_none().rounded(4).when(Boolean(s.agent), (el) => el.bg(color)).when(!s.agent, (el) => el.border(1).border_color(t.dim));
-    const activity = this.activity(s);
-    const routine = cardLine(this, s);
-    const broken = projectLine(s);
-    const location = this.location(s);
-    return v_flex().id(`card-${s.id}`).w_full().flex_none().gap(5).px(11).py(9).rounded(8)
-      .bg(s.status === "blocked" ? t.raised : t.surface).border(1).border_color(isOpen ? t.accent : t.border)
+    const state = this.state(s);
+    const needs = s.status === "blocked";
+    const pr = this.prChip(s);
+    const time = state?.at ? dur(this.now - state.at) : null;
+    const small = compact();
+    return v_flex().id(`card-${s.id}`).w_full().flex_none().gap(7).px(12).py(10).rounded(10)
+      .bg(t.surface).border(1).border_color(isOpen ? t.accent : needs ? tint(t.blocked, "99") : t.border)
       .cursor_pointer().hover((st) => st.bg(t.hover))
       .when(lifted, (el) => el.opacity(0.45))
       .when(marker, (el) => el.border_t(2).border_color(t.accent))
@@ -760,24 +793,15 @@ export default class Kanbarn extends View {
         openSession(s);
       })
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openMenu(s); })
-      .child(h_flex().w_full().gap(8).items_center()
-        .child(dot)
+      .child(h_flex().w_full().gap(7).items_center()
+        .children([this.glyph(s)].filter(Boolean))
         .child(div().flex_1().min_w(0).truncate().text_size(13.5).font_semibold().text_color(t.foreground).child(s.name))
+        .when(Boolean(time), (el) => el.child(div().flex_none().text_size(11).text_color(needs ? t.blocked : t.dim).child(time)))
         .child(this.more(`more-${s.id}`, () => this.openMenu(s))))
-      .children(activity ? [activity] : [])
-      .children(routine ? [routine] : [])
-      .children(broken ? [broken] : [])
-      .children(location && !compact() ? [location] : [])
-      // By space, the column already says where; a session only names its folder when it has wandered off.
-      .when(!compact(), (el) => el.child(h_flex().gap(6).items_center().min_w(0)
-        .child(this.glyph(s))
-        .when(Boolean(s.space.machine), (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.raised).text_size(10.5).text_color(t.accent).child(isSandbox(s.space.machine) ? "⬢ sandbox" : `⬢ ${s.space.machine}`)))
-        .child(div().id(`path-${s.id}`).min_w(0).truncate().font_family("JetBrains Mono").text_size(11).text_color(t.dim)
-          .when(!s.space.machine, (el) => el.cursor_pointer().hover((st) => st.text_color(t.foreground)).tooltip(`${window()?.platform === "macos" ? "Show in Finder" : "Open the folder"}${s.cwd !== s.started ? ` · started in ${tildify(s.started)}` : ""}`)
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-            .on_click((_e, cx) => { cx.stop_propagation(); reveal(s.cwd); }))
-          .child(tildify(s.cwd)))))
-      .when(!compact(), (el) => el.children([this.actions(s)].filter(Boolean)));
+      .children(state || pr ? [h_flex().w_full().gap(6).items_center().children([state && this.pill(state), pr].filter(Boolean))] : [])
+      .children(this.words(s))
+      .children([cardLine(this, s), projectLine(s)].filter(Boolean))
+      .when(!small, (el) => el.child(this.place(s)).children([this.actions(s)].filter(Boolean)));
   }
 
   openMenu(s) {

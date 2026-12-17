@@ -34,6 +34,7 @@ kanbarn routines edit <slug> [--name …] [--when …] [--card …] [--card-name
 kanbarn routines run|rm <slug>   run one now (if its assistant is free), or delete it
 kanbarn routines when "<cron>"   what a schedule means, and its next times
 kanbarn folders <terminal>...    where the Claude in each terminal is now, if it left the folder it was started in
+kanbarn agents <terminal>...     that, what any agent said last, and whether a command a Claude started still runs
 kanbarn quiet <terminal>...      when the Claude in each terminal last wrote to its log, and the tool it's waiting for
 kanbarn project [show] [--dir <folder>] [--machine <sandbox machine>] [--json]
                                  what a checkout's .kanbarn.yml sets, and whether its dev server is running
@@ -248,6 +249,7 @@ try {
   else if (cmd === 'routines') await routinesCmd(rest[0]);
   else if (cmd === 'project') await projectCmd(rest[0]);
   else if (cmd === 'quiet') out(await (await import('../lib/quiet.js')).quiet(rest.filter((a) => !a.startsWith('--'))), (v) => Object.entries(v).map(([a, q]) => `${a}: ${new Date(q.at).toLocaleTimeString()}${q.tool ? `, waiting for ${q.tool}` : ''}`).join('\n'));
+  else if (cmd === 'agents') out(await (await import('../lib/folders.js')).agents(rest.filter((a) => !a.startsWith('--'))), (v) => JSON.stringify(v, null, 2));
   else if (cmd === 'folders') out(await (await import('../lib/folders.js')).folders(rest.filter((a) => !a.startsWith('--'))), (v) => Object.entries(v).map(([a, f]) => `${a}: ${f.cwd}`).join('\n'));
   else if (cmd === 'fix') await fixCmd();
   else if (cmd === 'doctor') {

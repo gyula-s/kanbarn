@@ -56,7 +56,7 @@ layout stays as it was, and Ctrl+Shift+L switches back.
 2. **Start a session.** Press **New session**, give it a name and a folder, and pick Claude or ChatGPT (Codex). Its card
    appears in the first lane. Click the card to open its terminal, and the board to close it again.
 3. **Make the lanes yours.** Double-click a lane's name to rename it, press **+ Add lane** for another, and drag cards
-   along as the work moves. A card that needs you pulses and shows the question.
+   along as the work moves. A card that needs you turns red and shows the question.
 4. **Give a project its buttons.** On a card's **⋯**, pick **Project settings…**, then **Set up with Claude**. It
    writes a `.kanbarn.yml` that gives the project's cards a Start button, links and buttons for its commands: [Project settings](#project-settings).
 
@@ -82,9 +82,10 @@ When you want more:
 - **Cards:** click one to open its terminal beside the board; click the board or press Esc to close it. The session
   keeps running. **Full screen** in the open session's header hides the board until you leave it. Right-click a
   card, or use its **⋯**, to rename it, open its folder in VS Code, move it to another lane or end it.
-- **On each card:** its branch, its folder (click to show it in Finder or your file manager), and buttons for its
-  **PR** (number and state: green open, grey draft, purple merged, red closed), **Review** (the PR in Kanbarn's
-  reviewer), its branch on **GitHub**, and **VS Code**.
+- **On each card:** what its agent is up to and for how long, and beside that its **PR** (number and state: green open,
+  grey draft, purple merged, red closed; click to open it). Below, its folder (hover for the whole path, click to show
+  it in Finder or your file manager) and branch, and buttons for **Review** (the PR in Kanbarn's reviewer), its branch
+  on **GitHub**, and **VS Code**.
 - **Health** (top right): **✓ Healthy**, or how many things to fix, or **↑ Update**; see [Health](#health).
 - **Sign-ins** (top right): the accounts sandboxes use, apart from your own logins. A session gets a sandbox with
   **In a sandbox** in New session; see [Sandboxed sessions](#sandboxed-sessions-preview).
@@ -99,9 +100,11 @@ When you want more:
 - **Drag cards** between lanes, or up and down within one. The order is kept.
 - **Lanes:** **+ Add lane** at the end of the board. Double-click a lane's name to rename it. Its **⋯** moves it,
   adds a lane after it, makes it where new sessions start, or deletes it (its cards move to the lane before).
-- **Needs you:** a card whose agent is waiting on you pulses, and shows the question on its screen and for how long.
+- **Needs you:** a card whose agent is waiting on you has a red border, and shows the question on its screen and for how long.
 - **Your turn:** an agent that has stopped waits for its next instruction, and its card says for how long. Looking at it
-  doesn't clear that; only giving it more to do does. The title bar counts these.
+  doesn't clear that, it only turns the solid label pale; giving it more to do does. The title bar counts these. The card
+  also has what the agent said last of its work, if it tells Herdr, and says so when a command that Claude started still
+  runs, such as a dev server (not for Codex or sandboxes yet).
 - **Gone quiet:** when a working Claude has written nothing to its session's log for 5 minutes, its card says so, with
   the tool it's waiting for, and you get a notification. It may be stuck, or running something long. Not for Codex or
   sandboxes yet.
@@ -110,9 +113,9 @@ When you want more:
 
 In **Settings → Look**, while the board is shown:
 
-- **Cards:** *Full*, or *Compact* (just the name and status).
+- **Cards:** *Full*, or *Compact* (just the name, status and PR, and the question when it needs you).
 - **GitHub, PR, Review and VS Code button on cards:** *Show* (the default) or *Hide* each, for every project that
-  doesn't say itself in its [Project settings](#project-settings). Without the PR button, cards don't show a PR's status.
+  doesn't say itself in its [Project settings](#project-settings). Without PR, cards don't show a PR's status.
 - **Your turn and Gone quiet on cards:** *Show* (the default) or *Hide* each, for every project that doesn't say itself.
   Without *Your turn*, a card says *Finished* until you look at it, and the title bar doesn't count it. Without
   *Gone quiet*, there's no notification either.
