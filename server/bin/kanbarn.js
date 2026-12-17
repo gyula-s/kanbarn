@@ -41,7 +41,7 @@ kanbarn project start [--allow <id>] [--replace] | stop | output
                                  the dev server; --allow lets the command "show" gave that id run, for this repo
 kanbarn project turn run on|off
 kanbarn project set-card github|pr|review|vscode|your_turn|quiet on|off|default
-                                 whether its cards have that button; default follows Herdr's Settings > Look
+                                 whether its cards show that; default follows Herdr's Settings > Look
 kanbarn project set-run '{"command": "npm run dev", "links": [{"name": "Web", "url": "http://localhost:5173"}]}'
 kanbarn project run <name> [--allow <id>] [--confirmed] | halt <name> [--force] | output <name>
                                  one of the project's other commands (actions); --confirmed says yes to what it asks,

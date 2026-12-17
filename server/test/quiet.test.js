@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 
 const TMP = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kanbarn-quiet-')));
 process.env.CLAUDE_CONFIG_DIR = TMP;
@@ -15,6 +16,9 @@ console.log(JSON.stringify({ cwd: '/w', pid: Number(process.argv[3].slice(1)) })
 test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
 
 const { quiet } = await import('../lib/quiet.js');
+// The board's side, as a module: Herdr loads the original as it is.
+fs.copyFileSync(new URL('../../mods/kanbarn/quiet.js', import.meta.url), path.join(TMP, 'board.mjs'));
+const { goneQuiet, quietNow, QUIET_MS } = await import(pathToFileURL(path.join(TMP, 'board.mjs')).href);
 const use = (id, name) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name }] } });
 const result = (id) => ({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id }] } });
 const write = (file, lines, at) => {
@@ -42,4 +46,29 @@ test('a subagent that is writing counts as the session writing', async () => {
 
 test('a terminal with no Claude session is left out', async () => {
   assert.deepEqual(await quiet(['t99']), {});
+});
+
+const card = (since = 0) => ({ agent: { address: 'a', since } });
+const wrote = (at) => ({ a: { at, tool: 'Bash' } });
+
+test('a quiet session is told about once, until it writes again', () => {
+  assert.deepEqual(goneQuiet([card()], wrote(1000), { now: 1000 + QUIET_MS - 1 }), { quiet: {}, told: {}, news: [] });
+  const first = goneQuiet([card()], wrote(1000), { now: 1000 + QUIET_MS });
+  assert.deepEqual([first.quiet, first.news.length], [{ a: { since: 1000, tool: 'Bash' } }, 1]);
+  assert.equal(goneQuiet([card()], wrote(1000), { now: 2000 + QUIET_MS, told: first.told }).news.length, 0);
+  assert.equal(goneQuiet([card()], wrote(9000), { now: 9000 + QUIET_MS, told: first.told }).news.length, 1);
+});
+
+test('sleep does not count as quiet, nor make it tell again', () => {
+  const told = { a: 1000 }, woke = 50_000_000;
+  const awake = goneQuiet([card()], wrote(1000), { now: woke + 1, woke, told });
+  assert.deepEqual(awake, { quiet: {}, told, news: [] });
+  assert.equal(goneQuiet([card()], wrote(1000), { now: woke + QUIET_MS, woke, told: awake.told }).news.length, 0);
+});
+
+test('what was read before a new turn is not shown in it', () => {
+  const was = { a: { since: 1000, tool: 'Bash' } };
+  assert.equal(quietNow(was, card(500)), was.a);
+  assert.equal(quietNow(was, card(2000)), null);
+  assert.equal(quietNow({}, { agent: null }), null);
 });
