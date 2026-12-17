@@ -1,5 +1,6 @@
 # Deletes a pull request's branch when it's closed without merging. (GitHub's own "Automatically delete head branches"
-# setting does it for merged ones.) "Restore branch" on the pull request brings it back.
+# setting does it for merged ones.) "Restore branch" on the pull request brings it back. One closed with a merge conflict
+# keeps its branch, since GitHub runs no workflow for it: "Delete branch" on the pull request removes it.
 name: Delete closed branch
 
 on:
