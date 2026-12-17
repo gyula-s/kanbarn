@@ -110,9 +110,10 @@ export function doProjectWork(cx, sessions, start) {
 export const hasProject = here;
 
 // Herdr's Settings → Look, for every project that doesn't say itself.
-const codeByDefault = () => (layoutOptions()?.vscode ?? "show") === "show";
-/** Whether a card has the VS Code button: its project's own setting, or else Herdr's. */
-export const showsCode = (s) => projectOf(s)?.card?.vscode ?? codeByDefault();
+const byDefault = (key) => (layoutOptions()?.[key] ?? "show") === "show";
+/** Whether cards have a button ("github", "pr", "review" or "vscode"): its project's own setting, or else Herdr's. */
+export const showsButton = (s, key) => projectOf(s)?.card?.[key] ?? byDefault(key);
+const BUTTONS = [["github", "GitHub"], ["pr", "PR and its status"], ["review", "Review (Kanbarn's reviewer)"], ["vscode", "VS Code"]];
 
 /** Reads every card's project into shared state, or only the card `one`. Whether it did: not when it was overtaken. */
 async function refresh(sessions, one = null) {
@@ -241,7 +242,7 @@ run:
 
 # What this project's cards show. Leave this section out unless I ask for it.
 card:
-  vscode: false                  # whether cards have the VS Code button; left out, Herdr's Settings > Look decides
+  vscode: false                  # whether cards have the VS Code button; github, pr and review work the same. Left out, Herdr's Settings > Look decides
 
 1. Read the repo (README, package scripts, compose files, launch settings) to find how it's started for development and which address each part opens at: web, admin, API docs, Storybook and so on.
 2. Write .kanbarn.yml with a short comment on each section, and no settings beyond the ones above.
@@ -398,16 +399,20 @@ export function projectDialog(view, ui) {
 
 function cardSection(view, ui, s, p) {
   const t = theme();
-  const now = p.card?.vscode ?? null;
-  const set = (word) => (cx) => view.projectAct(cx, s, "save", ["set-card", "vscode", word]);
+  const row = ([key, label]) => {
+    const now = p.card?.[key] ?? null;
+    const set = (word) => (cx) => view.projectAct(cx, s, "save", ["set-card", key, word]);
+    return h_flex().id(`card-${key}`).gap(6).items_center()
+      .child(div().flex_1().text_size(12.5).child(label))
+      .child(ui.chip(`card-${key}-default`, byDefault(key) ? "Default (shown)" : "Default (hidden)", now === null, set("default")))
+      .child(ui.chip(`card-${key}-on`, "Show", now === true, set("on")))
+      .child(ui.chip(`card-${key}-off`, "Hide", now === false, set("off")));
+  };
   return v_flex().gap(8).px(12).py(10).rounded(8).border(1).border_color(t.border).bg(t.surface)
-    .child(h_flex().gap(6).items_center()
-      .child(div().flex_1().text_size(13).font_semibold().child("VS Code button on cards"))
-      .child(ui.chip("card-code-default", codeByDefault() ? "Default (shown)" : "Default (hidden)", now === null, set("default")))
-      .child(ui.chip("card-code-on", "Show", now === true, set("on")))
-      .child(ui.chip("card-code-off", "Hide", now === false, set("off"))))
+    .child(div().text_size(13).font_semibold().child("Buttons on cards"))
+    .children(BUTTONS.map(row))
     .when(Boolean(p.card?.error), (el) => el.child(div().text_size(12).text_color(t.ansi1).child(problemText(p.card?.error ?? {}))))
-    .child(div().text_size(11.5).text_color(t.dim).child("Default follows Herdr's Settings → Look. Opening VS Code from a card's ⋯ menu or an open session stays."));
+    .child(div().text_size(11.5).text_color(t.dim).child("Default follows Herdr's Settings → Look. What you hide stays in a card's ⋯ menu."));
 }
 
 const stopButton = (view, ui, s) => ui.button("run-stop", busyWith(s) === "stop" ? "Stopping…" : "Stop", false, (cx) => view.projectAct(cx, s, "stop", ["stop"]));

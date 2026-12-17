@@ -111,7 +111,7 @@ test('refuses what it cannot change safely, and leaves a broken file alone', () 
 
 test('what the cards show: on, off, or left to Herdr', () => {
   assert.equal(parse(FILE).card, null);
-  assert.deepEqual(parse('card:\n').card, { vscode: null, error: null });
+  assert.deepEqual(parse('card:\n').card, { github: null, pr: null, review: null, vscode: null, error: null });
   assert.equal(parse('card:\n  vscode: maybe\n').card.error.line, 2);
   assert.match(parse('card: no\n').card.error.message, /vscode/);
   assert.equal(parse('card:\n  vscod: true\n').warnings[0].line, 2);
@@ -129,6 +129,16 @@ test('what the cards show: on, off, or left to Herdr', () => {
   // Written by hand: its own comment isn't Kanbarn's to remove.
   assert.equal(setCard('# mine\ncard:\n  vscode: true\nrun:\n  command: x\n', 'vscode', null), '# mine\nrun:\n  command: x\n');
   assert.throws(() => setCard(FILE, 'other', true), /A card has/);
+});
+
+test("each of a card's buttons is its own setting", () => {
+  let file = '';
+  for (const key of ['github', 'pr', 'review', 'vscode']) file = setCard(file, key, key === 'pr');
+  assert.deepEqual(parse(file).card, { github: false, pr: true, review: false, vscode: false, error: null });
+  file = setCard(file, 'github', null);
+  assert.match(file, /card:\n {2}pr: true\n {2}review: false\n {2}vscode: false\n$/);
+  for (const key of ['pr', 'review', 'vscode']) file = setCard(file, key, null);
+  assert.equal(parse(file).card, null);
 });
 
 const W = 'http://localhost:1', X = 'http://localhost:2';

@@ -34,6 +34,54 @@
         }
       ]
     },
+    "github": {
+      "kind": "choice",
+      "label": "GitHub button on cards",
+      "description": "A project's own settings (⚙ Project on an open session) win over this.",
+      "default": "show",
+      "choices": [
+        {
+          "value": "show",
+          "label": "Show"
+        },
+        {
+          "value": "hide",
+          "label": "Hide"
+        }
+      ]
+    },
+    "pr": {
+      "kind": "choice",
+      "label": "PR button on cards",
+      "description": "Without it, cards don't show whether a PR is open, draft, merged or closed. A project's own settings (⚙ Project on an open session) win over this.",
+      "default": "show",
+      "choices": [
+        {
+          "value": "show",
+          "label": "Show"
+        },
+        {
+          "value": "hide",
+          "label": "Hide"
+        }
+      ]
+    },
+    "review": {
+      "kind": "choice",
+      "label": "Review button on cards",
+      "description": "Opens the PR in Kanbarn's reviewer. A project's own settings (⚙ Project on an open session) win over this.",
+      "default": "show",
+      "choices": [
+        {
+          "value": "show",
+          "label": "Show"
+        },
+        {
+          "value": "hide",
+          "label": "Hide"
+        }
+      ]
+    },
     "vscode": {
       "kind": "choice",
       "label": "VS Code button on cards",

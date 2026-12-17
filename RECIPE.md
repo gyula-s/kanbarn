@@ -35,9 +35,9 @@ Clicking a card slides its terminal in beside the board; the board stays in view
      folder in 11px mono `dim`, with the home folder as `~`; clicking it shows the folder in Finder (or opens it).
   5. Buttons, 22px tall, 1px `input` border on `raised`, 11.5px, wrapping: the PR ("● #159 open ↗", the dot open
      `#53cf91`, draft `#8a898e`, merged `#a690e8`, closed `#e0707f`; not looked up on main/master), "GitHub ↗"
-     (the branch's page on GitHub, from the folder's `origin` remote) and "VS Code" (this machine only; hidden by the
-     project's `card: vscode`, or else by the *VS Code button on cards* option). With a PR,
-     "Review" opens it in Kanbarn's reviewer. A sandbox's chip reads "⬢ sandbox".
+     (the branch's page on GitHub, from the folder's `origin` remote) and "VS Code" (this machine only). With a PR,
+     "Review" opens it in Kanbarn's reviewer. Each is hidden by the project's `card: github|pr|review|vscode`, or else by
+     its *… button on cards* option; the card's ⋯ menu always has them. A sandbox's chip reads "⬢ sandbox".
 - **Side panel** (hidden until a card opens; 900px, 420–1600, `background`): a 44px header with the session's name,
   its folder, "Keeps running when closed", **⚙ Project**, **Open in VS Code**, **Full screen** (hides the board and gives the panel
   its width; **Exit full screen** puts the dragged width back) and **✕**; below it the tab's panes with 6px gaps,
@@ -104,7 +104,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   the list (or closes, when it was opened from a card).
 - **Project settings** opens for the card's checkout: the file, its branch and "not committed yet" in mono `dim`; a
   `surface` box for the dev server with a switch, **Edit**, the command, Start or Stop, its links, and its last 12 lines
-  of output; a second box with *Default (shown)* / *Show* / *Hide* for the VS Code button; then **Set up with Claude** (or Codex; a new session beside the card, on a prompt that describes the file), **Open
+  of output; a second box, *Buttons on cards*, with *Default (shown)* / *Show* / *Hide* for each of GitHub, PR, Review and VS Code; then **Set up with Claude** (or Codex; a new session beside the card, on a prompt that describes the file), **Open
   file** and **Done**. A command not allowed yet is in a `blocked` border with **Allow and start**; a card's Start opens
   the dialog then. With the repo's server running in another checkout, a card's Start asks for a second press ("Stop it
   in <card>, start here"). **Edit** is a form: the command, and a name and address per link. Ending a checkout's last
@@ -126,7 +126,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 - **Reviewer**: Review, Reviews and a Cmd-clicked PR link (`link.js`, when the *PR links from terminals* option is
   *Kanbarn reviewer*) start the server if needed (`hc run --bg --keep --name kanbarn-server`) and open
   `http://127.0.0.1:7710/...?token=<~/.kanbarn/web-token>`; the server swaps the token for a cookie.
-- **Options** (Settings → Look): Cards *Full*/*Compact*, VS Code button on cards *Show*/*Hide*, Session panel width *Drag*/*Narrow* (700px)/*Wide*
+- **Options** (Settings → Look): Cards *Full*/*Compact*, GitHub, PR, Review and VS Code button on cards *Show*/*Hide* each, Session panel width *Drag*/*Narrow* (700px)/*Wide*
   (1250px), PR links from terminals *GitHub*/*Kanbarn reviewer*.
 
 ## Built from

@@ -10,7 +10,7 @@ import {
 import { ensureServer, isSandbox, kanbarn, openPage, openReview, openUrl, prOf } from "./local.js";
 import { cardLine, followRoutines, initRoutinesDialog, initSchedule, refreshRoutines, routinesDialog, routinesOf, scheduleFields } from "./routines.js";
 import { followHealth, healthChip, healthDialog } from "./doctor.js";
-import { doProjectWork, followProjects, hasProject, initProject, openProject, projectActions, projectDialog, projectLine, stopWithLast, showsCode } from "./project.js";
+import { doProjectWork, followProjects, hasProject, initProject, openProject, projectActions, projectDialog, projectLine, stopWithLast, showsButton } from "./project.js";
 import { NAMES, initSignins, read as readSignins, ready, signinsPanel } from "./signins.js";
 import { parseRepo, looksLikeUrl, repoName, cachedRepos, loadRepos, matchRepos, checkRepoFolder, cloneInto } from "./repos.js";
 
@@ -624,12 +624,18 @@ export default class Kanbarn extends View {
       .children(children);
   }
 
-  actions(s) {
-    const t = theme();
+  // The PR and the GitHub repo ("owner/name") of a card, as far as they're known.
+  onGithub(s) {
     const pr = s.branch ? this.prs.get(`${s.cwd}\0${s.branch}`)?.value : null;
     const repo = s.cwd ? this.origins.get(`${s.space.machine ?? ""}\0${s.cwd}`)?.value : null;
+    return { pr, repo };
+  }
+
+  actions(s) {
+    const t = theme();
+    const { pr, repo } = this.onGithub(s);
     const out = [];
-    if (pr) {
+    if (pr && showsButton(s, "pr")) {
       out.push(this.action(`pr-${s.id}`, [
         div().w(6).h(6).rounded(3).bg(PR_COLORS[pr.state] ?? t.dim),
         div().child(`#${pr.number} ${pr.state.toLowerCase()}`),
@@ -637,9 +643,9 @@ export default class Kanbarn extends View {
       ], () => openUrl(pr.url), pr.title ? `${pr.title}: open the PR on GitHub` : "Open the PR on GitHub"));
     }
     const target = pr && prOf(pr.url);
-    if (target) out.push(this.action(`review-${s.id}`, [div().child("Review")], () => openReview(target).catch(report("Couldn't open the reviewer")), "Open the PR in Kanbarn's reviewer"));
-    if (repo) out.push(this.action(`gh-${s.id}`, [div().child("GitHub"), div().text_color(t.muted).child("↗")], () => openUrl(githubUrl(repo, s.branch)), `${repo}${s.branch ? ` at ${s.branch}` : ""} on GitHub`));
-    if (s.cwd && !s.space.machine && showsCode(s)) out.push(this.action(`code-${s.id}`, [div().child("VS Code")], () => exec("code", ["-n", s.cwd])));
+    if (target && showsButton(s, "review")) out.push(this.action(`review-${s.id}`, [div().child("Review")], () => openReview(target).catch(report("Couldn't open the reviewer")), "Open the PR in Kanbarn's reviewer"));
+    if (repo && showsButton(s, "github")) out.push(this.action(`gh-${s.id}`, [div().child("GitHub"), div().text_color(t.muted).child("↗")], () => openUrl(githubUrl(repo, s.branch)), `${repo}${s.branch ? ` at ${s.branch}` : ""} on GitHub`));
+    if (s.cwd && !s.space.machine && showsButton(s, "vscode")) out.push(this.action(`code-${s.id}`, [div().child("VS Code")], () => exec("code", ["-n", s.cwd])));
     out.push(...projectActions(this, s, (...a) => this.action(...a), sessions));
     return out.length ? h_flex().flex_wrap().gap(6).pt(3).children(out) : null;
   }
@@ -708,8 +714,9 @@ export default class Kanbarn extends View {
   }
 
   openMenu(s) {
-    const items = 7 + lanes().length;
-    openOverlay({ mod: MOD, kind: "popup", width: 230, height: items * 30 + 24, props: { part: "menu", tab: s.id } });
+    const { pr, repo } = this.onGithub(s);
+    const items = 7 + lanes().length + (repo ? 1 : 0) + (pr ? 1 : 0) + (pr && prOf(pr.url) ? 1 : 0);
+    openOverlay({ mod: MOD, kind: "popup", width: 230, height: items * 30 + 24, props: { part: "menu", tab: s.id, repo: repo ?? null, pr: pr && { number: pr.number, url: pr.url } } });
   }
 
   // ---- the card menu ------------------------------------------------------------------------------------------
@@ -729,6 +736,9 @@ export default class Kanbarn extends View {
       .child(item("m-open", "Open", () => { done(); openSession(s); }))
       .child(item("m-rename", "Rename…", () => { done(); renameSession(s); }))
       .when(Boolean(s.cwd), (el) => el.child(item("m-code", "Open in VS Code", () => { done(); exec("code", ["-n", s.cwd]); })))
+      .when(Boolean(p.repo), (el) => el.child(item("m-github", "Open on GitHub", () => { done(); openUrl(githubUrl(p.repo, s.branch)); })))
+      .when(Boolean(p.pr), (el) => el.child(item("m-pr", `Open PR #${p.pr?.number}`, () => { done(); openUrl(p.pr.url); })))
+      .when(Boolean(p.pr && prOf(p.pr.url)), (el) => el.child(item("m-review", `Review PR #${p.pr?.number}`, () => { done(); openReview(prOf(p.pr.url)).catch(report("Couldn't open the reviewer")); })))
       .child(item("m-routine", routinesOf(this, s.id).length ? "Edit routine…" : "Add a routine…", () => { done(); openRoutines(s.id); }))
       .when(hasProject(s), (el) => el.child(item("m-project", "Project settings…", () => { done(); openProject(s); })))
       .child(sep())

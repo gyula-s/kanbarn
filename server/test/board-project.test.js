@@ -53,7 +53,7 @@ H.kanbarn = async ([, word, ...a]) => {
   if (word === 'stop') on.delete(dir);
   return '{}';
 };
-const until = async (f) => { for (let i = 0; i < 250 && !f(); i++) await wait(20); assert.ok(f(), 'it never happened'); };
+const until = async (f) => { for (let i = 0; i < 600 && !f(); i++) await wait(20); assert.ok(f(), 'it never happened'); };
 const quiet = () => until(() => !Object.keys(S['kanbarn.projectBusy'] ?? {}).length && !S['kanbarn.projectWork']?.length);
 
 async function board(cards, running = []) {

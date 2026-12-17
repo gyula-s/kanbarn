@@ -38,8 +38,8 @@ kanbarn project [show] [--dir <folder>] [--machine <sandbox machine>] [--json]
 kanbarn project start [--allow <id>] [--replace] | stop | output
                                  the dev server; --allow lets the command "show" gave that id run, for this repo
 kanbarn project turn run on|off
-kanbarn project set-card vscode on|off|default
-                                 whether its cards have the VS Code button; default follows Herdr's Settings > Look
+kanbarn project set-card github|pr|review|vscode on|off|default
+                                 whether its cards have that button; default follows Herdr's Settings > Look
 kanbarn project set-run '{"command": "npm run dev", "links": [{"name": "Web", "url": "http://localhost:5173"}]}'`;
 
 async function usage() {
@@ -194,7 +194,7 @@ async function projectCmd(sub = 'show') {
         r && `run: ${r.error ? `BROKEN ${at(r.error)}` : `${r.on ? 'on' : 'off'}, ${v.server.state}`}`,
         r?.command && `  ${r.command}${r.approved ? '' : `\n  not allowed yet; to allow and start it: kanbarn project start ${to} --allow ${r.approval}`}`,
         ...(r?.links ?? []).map((l) => `  ${l.name}: ${l.opens.url ?? l.opens.why}`),
-        v.card && `card: ${v.card.error ? `BROKEN ${at(v.card.error)}` : `VS Code button ${{ true: 'on', false: 'off' }[v.card.vscode] ?? 'default'}`}`].filter(Boolean).join('\n');
+        v.card && `card: ${v.card.error ? `BROKEN ${at(v.card.error)}` : ['github', 'pr', 'review', 'vscode'].map((k) => `${k} ${{ true: 'on', false: 'off' }[v.card[k]] ?? 'default'}`).join(', ')}`].filter(Boolean).join('\n');
     });
   }
   if (sub === 'start') return out(await P.start(dir, machine, { allow: flag('allow') ?? null, replace: rest.includes('--replace') }), (v) => `Running: hc read ${v.address}`);

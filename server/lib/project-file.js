@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import YAML from 'yaml';
 
 export const FILE_NAME = '.kanbarn.yml';
-const CARD_KEYS = ['vscode'];
+const CARD_KEYS = ['github', 'pr', 'review', 'vscode']; // the buttons a card can have
 const RUN_KEYS = ['enabled', 'command', 'links'];
 const MAX_COMMAND = 2000;
 const MAX_LINKS = 20;
@@ -136,7 +136,7 @@ const resolve = (doc, node) => (YAML.isAlias(node) ? node.resolve(doc) : node);
 
 // What the cards show: each true, false, or null where the file leaves it to Herdr's settings.
 function readCard(doc, pair, lineOf, warnings) {
-  const card = { vscode: null, error: null };
+  const card = { ...Object.fromEntries(CARD_KEYS.map((k) => [k, null])), error: null };
   const map = resolve(doc, pair.value);
   if (map === null || (YAML.isScalar(map) && map.value === null)) return card;
   if (!YAML.isMap(map)) return { ...card, error: { line: lineOf(pair.key), message: 'card: needs settings under it, such as vscode: false' } };
@@ -466,7 +466,7 @@ export function setCard(text, key, value) {
     const from = lineStart(text, pair.key.range[0]);
     const ours = text.slice(from, afterPair(text, pair));
     // Somebody's comments in the section stay, and the section with them.
-    const noted = ours.split('\n').some((l) => l.includes('#') && !/^\s*["']?vscode["']?\s*:/.test(l));
+    const noted = ours.split('\n').some((l) => l.includes('#') && !new RegExp(`^\\s*["']?${key}["']?\\s*:`).test(l));
     const rest = Object.keys(was).length > 1;
     if (rest || noted) return checked(text, drop(text, ['card'], key), (v) => { if (rest || pair.value.flow) delete v.card[key]; else v.card = null; });
     // The section goes with its last setting, and so does the comment Kanbarn gave it.
