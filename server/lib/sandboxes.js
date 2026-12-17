@@ -98,17 +98,24 @@ function checkDir(dir) {
 const SHARED_FOLDERS = path.join(DATA_DIR, 'sandbox-folders');
 const ownName = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
 
+// One line each: {dir, ino}, the second to know it by when it's been moved. (Not its creation time: a sandbox can change it.) Throws when it can't be read.
 const sharedFolders = () => {
-  try { return fs.readFileSync(SHARED_FOLDERS, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+  try { return fs.readFileSync(SHARED_FOLDERS, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((l) => (typeof l === 'string' ? { dir: l } : l)); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
 };
-function rememberFolder(folder) {
-  if (!sharedFolders().includes(folder)) fs.appendFileSync(SHARED_FOLDERS, `${JSON.stringify(folder)}\n`, { mode: 0o600 });
+const inoOf = (p) => fs.statSync(p, { throwIfNoEntry: false })?.ino;
+function rememberFolder(dir) {
+  const line = JSON.stringify({ dir, ino: inoOf(dir) });
+  try { if (sharedFolders().some((l) => JSON.stringify(l) === line)) return; } catch { /* added all the same */ }
+  fs.appendFileSync(SHARED_FOLDERS, `\n${line}\n`, { mode: 0o600 }); // on its own line, even after one cut short
 }
 
-/** Whether a sandbox can write in this folder, or ever could. */
-export function sharedWith(folder) {
-  const at = ownName(folder);
-  return [...sharedFolders(), ...Object.values(load()).map((r) => r.dir)].some((dir) => within(at, ownName(dir)));
+/** Whether a sandbox can write in any of these places, or ever could. Each is taken as it is, with no link followed. */
+export function sharedWith(places) {
+  const folders = [...sharedFolders(), ...Object.values(load())].map(({ dir, ino }) => ({ dir: ownName(dir), ino }));
+  return places.some((p) => {
+    const ino = inoOf(p);
+    return folders.some((f) => within(p, f.dir) || (f.ino && f.ino === ino));
+  });
 }
 
 /** The command a sandbox's assistant starts with. */
@@ -185,9 +192,9 @@ export async function create({ dir, agent = 'claude', awsProfile = null }) {
   const records = load();
   const slug = pickSlug(folder, id, records);
   const record = { id, slug, dir: folder, agent, awsProfile: awsProfile || null, shared: fs.existsSync(SHARED_DIR), createdAt: new Date().toISOString() };
+  rememberFolder(folder); // first, so there's never a sandbox whose folder isn't known
   // Saved before the container starts: its entrypoint asks the broker straight away.
   save({ ...records, [id]: record });
-  rememberFolder(folder);
   const container = containerName(id);
   const machine = machineName(id);
   try {
@@ -226,10 +233,13 @@ export async function remove(id) {
   for (const ext of ['env', 'sh']) fs.rmSync(path.join(RUN_DIR, `${id}.${ext}`), { force: true });
   const records = load();
   const existed = id in records;
-  if (existed) rememberFolder(records[id].dir); // one made before these were kept
+  // One made before these were kept. Failing that mustn't leave its key valid, so it's said after.
+  let unkept = null;
+  try { if (existed) rememberFolder(records[id].dir); } catch (e) { unkept = e; }
   delete records[id];
   save(records);
   if (!existed) throw fail(`No sandbox ${id}`, 404);
+  if (unkept) throw fail(`The sandbox is gone, but its folder couldn't be noted: ${unkept.message}`, 500);
 }
 
 export async function list() {

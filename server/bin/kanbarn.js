@@ -187,10 +187,12 @@ async function projectCmd(sub = 'show') {
       if (!v) return "Kanbarn can't see that folder from here.";
       const at = (p) => `${p.line ? `line ${p.line}: ` : ''}${p.message}`;
       const r = v.run;
-      if (v.gone) return `${v.root} isn't there any more, but its dev server still runs: kanbarn project stop --dir ${v.root}`;
+      const quoted = (a) => (/^[\w./:@-]+$/.test(a) ? a : process.platform === 'win32' ? `"${a}"` : `'${a.replaceAll("'", "'\\''")}'`);
+      const to = `--dir ${quoted(dir)}${machine ? ` --machine ${quoted(machine)}` : ''}`;
+      if (v.gone) return `${v.root} isn't there any more, but its dev server still runs: kanbarn project stop ${to}`;
       return [v.file + (v.exists ? '' : ' (not there yet)'), v.error && `BROKEN ${at(v.error)}`, ...v.warnings.map((w) => `warning: ${at(w)}`), v.server.why,
         r && `run: ${r.error ? `BROKEN ${at(r.error)}` : `${r.on ? 'on' : 'off'}, ${v.server.state}`}`,
-        r?.command && `  ${r.command}${r.approved ? '' : `\n  not allowed yet; to allow and start it: kanbarn project start --allow ${r.approval}`}`,
+        r?.command && `  ${r.command}${r.approved ? '' : `\n  not allowed yet; to allow and start it: kanbarn project start ${to} --allow ${r.approval}`}`,
         ...(r?.links ?? []).map((l) => `  ${l.name}: ${l.opens.url ?? l.opens.why}`),
         v.card && `card: ${v.card.error ? `BROKEN ${at(v.card.error)}` : `VS Code button ${{ true: 'on', false: 'off' }[v.card.vscode] ?? 'default'}`}`].filter(Boolean).join('\n');
     });

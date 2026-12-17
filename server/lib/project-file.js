@@ -15,6 +15,9 @@ const HIDDEN = /(?![\t\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 // In a command also the blank ones and odd spaces; a name may have them, since emoji are made with some.
 const BLANK = /[\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Zs}/u;
 
+// What joins two emoji into one, such as a woman and a laptop.
+const JOINER = /(?<=\p{Extended_Pictographic}[\ufe0f\p{Emoji_Modifier}]?)\u200d(?=\p{Extended_Pictographic})/gu;
+
 const HEADER = `# Kanbarn: what this project's cards show and do. Commit it, and every checkout that has it gets the same.
 # Every section is optional. Change it here, or with the Project button on an open session in Kanbarn.
 `;
@@ -27,7 +30,13 @@ const CARD_NOTE = `
 `;
 
 const scalar = (v) => YAML.stringify(v, { lineWidth: 0 }).trimEnd();
-const flow = (v) => YAML.stringify(v, { collectionStyle: 'flow', lineWidth: 0 }).trimEnd();
+
+// A map from a list of [name, value], in that order: an object puts names that are numbers first.
+function ordered(pairs) {
+  const doc = new YAML.Document(new YAML.YAMLMap());
+  for (const [k, v] of pairs) doc.contents.items.push(doc.createPair(k, v));
+  return doc.contents;
+}
 
 function open(text) {
   const lines = new YAML.LineCounter();
@@ -42,8 +51,25 @@ function shown(key) {
 }
 
 // The parser's own words, but for the mistake a command makes easily: an unquoted `echo "Error: x"`.
-const plainer = (e) => (/Nested mappings are not allowed/.test(e.message) ? 'Put quotes around a value that has a colon and a space in it, and each setting on a line of its own'
-  : e.message.split('\n')[0].replace(/ at line \d+, column \d+:?$/, ''));
+const TOO_DEEP = 'This has too many levels in it to read';
+function plainer(e) {
+  if (/call stack/i.test(e.message)) return TOO_DEEP;
+  if (/Nested mappings are not allowed/.test(e.message)) return 'Put quotes around a value that has a colon and a space in it, and each setting on a line of its own';
+  if (e.code === 'MULTIPLE_DOCS') return 'This should be one file of settings: take out the line with only ---';
+  return e.message.split('\n')[0].replace(/ at line \d+, column \d+:?$/, '');
+}
+
+// Where a mistake is. A quote that's never closed is noticed at the end of the file, but it's where it opens that counts.
+function lineOfError(e, doc, text, lineOf) {
+  let opened = null;
+  if (e.code === 'MISSING_CHAR' && /quote/.test(e.message)) {
+    YAML.visit(doc, { Scalar(_key, n) {
+      const quote = { QUOTE_DOUBLE: '"', QUOTE_SINGLE: "'" }[n.type];
+      if (quote && (n.range[1] - n.range[0] < 2 || text[n.range[1] - 1] !== quote)) opened ??= n;
+    } });
+  }
+  return (opened && lineOf(opened)) ?? e.linePos?.[0]?.line ?? null;
+}
 
 /** What's wrong with a command, or null. */
 export function commandProblem(v) {
@@ -56,7 +82,7 @@ export function commandProblem(v) {
 /** What's wrong with a link, or null. Only web addresses: anything else would open a file or another program. */
 export function linkProblem(name, url) {
   if (!String(name).trim()) return 'a link needs a name';
-  if (String(name).length > 40 || HIDDEN.test(name)) return 'a link name is too long, or has hidden characters';
+  if (String(name).length > 40 || HIDDEN.test(String(name).replace(JOINER, ''))) return 'a link name is too long, or has hidden characters';
   let u = null;
   try { u = new URL(String(url)); } catch { /* said below */ }
   if (!u || !['http:', 'https:'].includes(u.protocol)) return `${name} needs an address that starts with http:// or https://`;
@@ -69,10 +95,17 @@ export function linkProblem(name, url) {
  */
 export function parse(text) {
   const out = { error: null, warnings: [], run: null, card: null };
+  try { return readAll(text, out); } catch (e) {
+    if (e instanceof RangeError) return { ...out, error: { line: null, message: TOO_DEEP } };
+    throw e;
+  }
+}
+
+function readAll(text, out) {
   const { doc, lineOf } = open(text);
   if (doc.errors.length) {
     const e = doc.errors[0];
-    return { ...out, error: { line: e.linePos?.[0]?.line ?? null, message: plainer(e) } };
+    return { ...out, error: { line: lineOfError(e, doc, text, lineOf), message: plainer(e) } };
   }
   if (doc.contents === null || (YAML.isScalar(doc.contents) && doc.contents.value === null)) return out;
   if (!YAML.isMap(doc.contents)) return { ...out, error: { line: lineOf(doc.contents), message: 'This should be sections, such as run:' } };
@@ -140,7 +173,8 @@ function readRun(doc, pair, lineOf, warnings) {
   const links = pairOf(map, 'links');
   if (links) {
     const l = resolve(doc, links.value);
-    if (!YAML.isMap(l)) bad(links.key, 'links is a list of names and addresses, such as Web: http://localhost:5173');
+    if (l === null || (YAML.isScalar(l) && l.value === null)) { /* none, perhaps only comments */ }
+    else if (!YAML.isMap(l)) bad(links.key, 'links is a list of names and addresses, such as Web: http://localhost:5173');
     else if (l.items.length > MAX_LINKS) bad(links.key, `has more than ${MAX_LINKS} links`);
     else {
       for (const { key, value } of l.items) {
@@ -191,8 +225,12 @@ function put(text, path, key, value, { first = false } = {}) {
     return insertLines(text, under, `${indented(`${indent}  `, { [key]: value })}\n`);
   }
   if (!YAML.isMap(map)) throw new Error(BY_HAND);
-  if (map.flow) return rewrite(text, map, { ...map.toJS(doc), [key]: value });
   const pair = pairOf(map, key);
+  if (map.flow) {
+    if (pair) pair.value = doc.createNode(value);
+    else map.items.push(doc.createPair(key, value));
+    return rewrite(text, map);
+  }
   if (pair) {
     if (isEmpty(text, pair.value)) {
       const gap = /^[ \t]*:/.exec(text.slice(pair.key.range[1]));
@@ -200,8 +238,12 @@ function put(text, path, key, value, { first = false } = {}) {
       const at = pair.key.range[1] + gap[0].length;
       return splice(text, at, at, ` ${scalar(value)}`);
     }
-    if (!YAML.isScalar(pair.value) || String(pair.value.type).startsWith('BLOCK')) throw new Error(BY_HAND);
-    return splice(text, pair.value.range[0], pair.value.range[1], scalar(value));
+    if (!YAML.isScalar(pair.value)) throw new Error(BY_HAND);
+    const [from, to] = pair.value.range;
+    // One written over several lines, unless it's read as several too, or has a comment where it starts.
+    const block = String(pair.value.type).startsWith('BLOCK');
+    if (block && (pair.value.value.trim().includes('\n') || text.slice(from, nextLine(text, from)).includes('#'))) throw new Error(BY_HAND);
+    return splice(text, from, to, scalar(value) + (block && text[to - 1] === '\n' ? eolOf(text) : ''));
   }
   const start = map.range[0];
   const indent = text.slice(lineStart(text, start), start);
@@ -209,8 +251,28 @@ function put(text, path, key, value, { first = false } = {}) {
   const body = `${indented(indent, { [key]: value })}\n`;
   // Above any comment, which is about the setting that comes after it.
   if (first) return insertLines(text, under ?? lineStart(text, start), body);
-  const end = endOf(map.items.at(-1));
-  return insertLines(text, end > 0 && text[end - 1] === '\n' ? end : nextLine(text, end), body);
+  return insertLines(text, pastComments(text, afterPair(text, map.items.at(-1)), indent.length), body);
+}
+
+// The start of the line after a setting.
+function afterPair(text, pair) {
+  const end = endOf(pair);
+  return end > 0 && text[end - 1] === '\n' ? end : nextLine(text, end);
+}
+
+// Past the comments after a setting that are indented deeper than `indent`: they belong in it, such as a link that's
+// commented out.
+function pastComments(text, from, indent) {
+  let past = from;
+  for (let at = from; at < text.length;) {
+    const next = nextLine(text, at);
+    const line = text.slice(at, next);
+    const comment = /^( *)#/.exec(line);
+    if (comment && comment[1].length > indent) past = next;
+    else if (line.trim()) break;
+    at = next;
+  }
+  return past;
 }
 
 const pairAt = (doc, path) => {
@@ -222,9 +284,12 @@ const isEmpty = (text, node) => !node || (YAML.isScalar(node) && node.value === 
 const indented = (indent, v) => indent + scalar(v).replaceAll('\n', `\n${indent}`);
 
 // A { } is written again as a whole, so only one on a single line: over several it may have comments, and a layout.
-function rewrite(text, map, value) {
+function rewrite(text, map) {
   if (text.slice(map.range[0], map.range[1]).includes('\n')) throw new Error(BY_HAND);
-  return splice(text, map.range[0], map.range[1], flow(value));
+  map.comment = map.commentBefore = null; // those are outside it, and stay
+  const doc = new YAML.Document();
+  doc.contents = map;
+  try { return splice(text, map.range[0], map.range[1], doc.toString({ collectionStyle: 'flow', lineWidth: 0 }).trimEnd()); } catch { throw new Error(BY_HAND); }
 }
 
 function drop(text, path, key) {
@@ -233,32 +298,68 @@ function drop(text, path, key) {
   const pair = YAML.isMap(map) ? pairOf(map, key) : null;
   if (!pair) return text;
   if (map.flow) {
-    const rest = map.toJS(doc);
-    delete rest[key];
-    return rewrite(text, map, rest);
+    map.items.splice(map.items.indexOf(pair), 1);
+    return rewrite(text, map);
   }
-  const end = endOf(pair);
-  return splice(text, lineStart(text, pair.key.range[0]), end > 0 && text[end - 1] === '\n' ? end : nextLine(text, end), '');
+  return splice(text, lineStart(text, pair.key.range[0]), afterPair(text, pair), '');
 }
 
-// Null in a { }, which is written again anyway.
 function rename(text, path, from, to) {
   const { doc } = open(text);
   const map = mapAt(doc, path);
-  const key = YAML.isMap(map) && !map.flow ? pairOf(map, from)?.key : null;
-  return key?.range ? splice(text, key.range[0], key.range[1], scalar({ [to]: 0 }).replace(/: 0$/, '')) : null;
+  const pair = pairOf(map, from);
+  if (map.flow) { pair.key = doc.createNode(to); return rewrite(text, map); }
+  return splice(text, pair.key.range[0], pair.key.range[1], scalar({ [to]: 0 }).replace(/: 0$/, ''));
+}
+
+// Adds a link after the one called `after`, or first of all.
+function insertLink(text, after, name, url) {
+  const { doc } = open(text);
+  const links = pairAt(doc, ['run', 'links']);
+  const map = links.value;
+  const at = after === null ? 0 : map.items.indexOf(pairOf(map, after)) + 1;
+  if (map.flow) { map.items.splice(at, 0, doc.createPair(name, url)); return rewrite(text, map); }
+  const indent = text.slice(lineStart(text, map.range[0]), map.range[0]);
+  if (!/^ *$/.test(indent)) throw new Error(BY_HAND);
+  return insertLines(text, at ? afterPair(text, map.items[at - 1]) : nextLine(text, links.key.range[1]), `${indented(indent, { [name]: url })}\n`);
+}
+
+// Which old link each new one is: the same name, or between two of those the same address, or else the one in its place.
+// So a changed link keeps its line and the comment above it. Both are [[name, url]]; gives [[new, old or null]].
+function matchLinks(was, want) {
+  const by = [(a, b) => a[0] === b[0], (a, b) => a[1] === b[1], () => true];
+  const match = (a, b, level) => {
+    if (!b.length || !a.length || level === by.length) return b.map((x) => [x, null]);
+    const out = [];
+    let i = 0, j = 0;
+    for (let k = 0; k < b.length; k++) {
+      const n = a.findIndex((x, at) => at >= i && by[level](x, b[k]));
+      if (n < 0) continue;
+      out.push(...match(a.slice(i, n), b.slice(j, k), level + 1), [b[k], a[n]]);
+      i = n + 1; j = k + 1;
+    }
+    return [...out, ...match(a.slice(i), b.slice(j), level + 1)];
+  };
+  return match(was, want, 0);
+}
+
+// Comments on lines of their own in a setting that holds others, or just after it and meant for it.
+function hasNotes(text, pair) {
+  const indent = pair.key.range[0] - lineStart(text, pair.key.range[0]);
+  return text.slice(nextLine(text, pair.key.range[1]), pastComments(text, afterPair(text, pair), indent)).split('\n').some((l) => /^\s*#/.test(l));
+}
+
+// The file as plain values. The library gives up on an alias whose anchor went, and on very many of them.
+function data(text) {
+  try { return open(text).doc.toJS() ?? {}; } catch { throw new Error(BY_HAND); }
 }
 
 // Reads the changed text back: it has to say exactly what was asked for, and nothing else may have moved.
 function checked(before, after, change) {
-  const was = open(before).doc.toJS() ?? {};
-  const want = unshared(was);
+  const want = unshared(data(before));
   change(want);
   const now = parse(after);
-  let got;
-  // Reading it fails when what an alias stands for went.
-  try { got = open(after).doc.toJS() ?? {}; } catch { throw new Error(BY_HAND); }
-  if (now.error || !isDeepStrictEqual(unshared(got), want)) throw new Error(BY_HAND);
+  if (now.error || !isDeepStrictEqual(unshared(data(after)), want)) throw new Error(BY_HAND);
   // A mistake that was there already, perhaps in another section, doesn't stop this change.
   const old = parse(before);
   for (const name of Object.keys(SECTIONS)) {
@@ -295,7 +396,8 @@ export function setRun(text, { command = '', links = [] }) {
   const problem = (cmd && commandProblem(cmd)) || (!cmd && !links.length && 'Give it a command, a link, or both')
     || links.map((l) => linkProblem(l.name, l.url)).find(Boolean);
   if (problem) throw new Error(problem);
-  const want = Object.fromEntries(links.map((l) => [l.name.trim(), l.url.trim()]));
+  const list = links.map((l) => [l.name.trim(), l.url.trim()]);
+  const want = Object.fromEntries(list);
   if (Object.keys(want).length !== links.length) throw new Error('Two links have the same name');
   const run = { ...(cmd && { command: cmd }), ...(links.length && { links: want }) };
   refuseBroken(text);
@@ -303,37 +405,51 @@ export function setRun(text, { command = '', links = [] }) {
   const { doc } = open(text);
   const has = YAML.isMap(doc.contents) && pairOf(doc.contents, 'run');
   if (!has) {
-    const section = `${RUN_NOTE}${scalar({ run })}\n`;
+    const section = `${RUN_NOTE}${scalar({ run: ordered([...(cmd ? [['command', cmd]] : []), ...(list.length ? [['links', ordered(list)]] : [])]) })}\n`;
     const after = text.trim() ? insertLines(text, text.length, section) : HEADER + section;
     return checked(text, after, (v) => { v.run = run; });
   }
   if (!isEmpty(text, has.value) && !YAML.isMap(has.value)) throw new Error(BY_HAND);
-  const was = has.value?.toJS?.(doc) ?? {};
+  const was = data(text).run ?? {};
+  const before = parse(text).run;
   let out = text;
   // Everything is added before anything is dropped, so the section, or its links, never goes empty on the way.
   if (cmd && String(was.command ?? '').trim() !== cmd) out = put(out, ['run'], 'command', cmd);
-  const had = was.links ?? {};
-  if (links.length && !pairAt(doc, ['run', 'links'])) out = put(out, ['run'], 'links', want);
-  else if (links.length) {
-    const gone = Object.keys(had).filter((name) => !Object.hasOwn(want, name));
-    const same = Object.keys(had).length === links.length;
-    for (const [i, [name, url]] of Object.entries(want).entries()) {
-      if (Object.hasOwn(had, name)) { if (had[name] !== url) out = put(out, ['run', 'links'], name, url); continue; }
-      // One with a new name keeps its place, and the comment above it.
-      const old = gone.find((g) => had[g] === url) ?? (same && gone.find((g) => Object.keys(had)[i] === g)) ?? null;
-      const renamed = old && rename(out, ['run', 'links'], old, name);
-      if (renamed) { out = renamed; gone.splice(gone.indexOf(old), 1); }
-      if (!renamed || had[old] !== url) out = put(out, ['run', 'links'], name, url);
+  const at = pairAt(doc, ['run', 'links']);
+  let keeps = false; // a links: with nothing but comments left in it
+  if (list.length && YAML.isMap(at?.value)) {
+    const had = at.value.items.map((p) => [String(p.key?.value), was.links[String(p.key?.value)]]);
+    const matched = matchLinks(had, list);
+    const gone = had.filter((h) => !matched.some(([, old]) => old === h)).map(([name]) => name);
+    // One that only moves, or whose name another gets, makes way first; the comments around it can't follow.
+    const moved = gone.filter((name) => Object.hasOwn(want, name));
+    const noted = (name) => { const p = pairOf(at.value, name); return !at.value.flow && text.slice(endOf(p), afterPair(text, p)).includes('#'); };
+    if (moved.length && (hasNotes(text, at) || moved.some(noted))) throw new Error(BY_HAND);
+    for (const name of moved) out = drop(out, ['run', 'links'], name);
+    for (const [[name, url], old] of matched) {
+      if (!old) continue;
+      if (old[0] !== name) out = rename(out, ['run', 'links'], old[0], name);
+      if (old[1] !== url) out = put(out, ['run', 'links'], name, url);
     }
-    for (const name of gone) out = drop(out, ['run', 'links'], name);
-  }
-  if (!links.length) out = drop(out, ['run'], 'links');
+    matched.forEach(([[name, url], old], i) => { if (!old) out = insertLink(out, i ? matched[i - 1][0][0] : null, name, url); });
+    for (const name of gone.filter((g) => !moved.includes(g))) out = drop(out, ['run', 'links'], name);
+  } else if (list.length && at) {
+    for (const [name, url] of list) out = put(out, ['run', 'links'], name, url);
+  } else if (list.length) out = put(out, ['run'], 'links', ordered(list));
+  else if (at && !at.value?.flow && hasNotes(text, at)) {
+    keeps = true;
+    for (const { name } of before.links) out = drop(out, ['run', 'links'], name);
+  } else if (at?.value?.flow && /\n\s*#/.test(text.slice(...at.value.range))) throw new Error(BY_HAND);
+  else out = drop(out, ['run'], 'links');
   if (!cmd) out = drop(out, ['run'], 'command');
+  const got = parse(out).run?.links.map((l) => [l.name, l.url]);
+  if (!isDeepStrictEqual(got, list)) throw new Error(BY_HAND);
   return checked(text, out, (v) => {
     v.run ??= {};
     delete v.run.command;
     delete v.run.links;
     // A command only spaced differently was left alone.
+    if (keeps) v.run.links = null;
     Object.assign(v.run, run, cmd && String(was.command ?? '').trim() === cmd ? { command: was.command } : {});
   });
 }
@@ -344,12 +460,11 @@ export function setCard(text, key, value) {
   refuseBroken(text);
   const { doc } = open(text);
   const pair = YAML.isMap(doc.contents) ? pairOf(doc.contents, 'card') : null;
-  const was = pair ? pair.value?.toJS?.(doc) ?? null : null;
+  const was = data(text).card ?? null;
   if (value === null) {
     if (!was || !Object.hasOwn(was, key)) return text;
     const from = lineStart(text, pair.key.range[0]);
-    const end = endOf(pair);
-    const ours = text.slice(from, text[end - 1] === '\n' ? end : nextLine(text, end));
+    const ours = text.slice(from, afterPair(text, pair));
     // Somebody's comments in the section stay, and the section with them.
     const noted = ours.split('\n').some((l) => l.includes('#') && !/^\s*["']?vscode["']?\s*:/.test(l));
     const rest = Object.keys(was).length > 1;

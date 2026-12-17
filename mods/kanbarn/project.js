@@ -16,6 +16,9 @@ const PROJECTS = "kanbarn.projects";
 const WORK = "kanbarn.projectWork";
 const BUSY = "kanbarn.projectBusy";
 const HEARD = "kanbarn.projectHeard";
+// How many of those are done. A read that began before the last of them may have the state from before it.
+const DONE = "kanbarn.projectDone";
+const DOING = { start: "Starting the dev server", stop: "Stopping the dev server", save: "Saving the settings", turn: "Saving the settings", setup: "Starting a session" };
 const WORK_MS = 200;
 const CARD_LINKS = 3;
 const ARMED_MS = 5_000;
@@ -35,32 +38,54 @@ const placeOf = (s) => `${s.space.machine ?? ""}|${projectOf(s)?.root ?? s.cwd}`
 const busyWith = (s) => shared(BUSY)?.[placeOf(s)] ?? null;
 const without = (key, name) => setShared(key, Object.fromEntries(Object.entries(shared(key) ?? {}).filter(([k]) => k !== name)));
 
-// Asks the title bar for something in a card's checkout, unless something is under way there. `work` is {args} for
-// `kanbarn project`, or {session} to start one. Its id, for a dialog that wants to hear how it went; or null.
+// Asks the title bar for something in a card's checkout, unless something is under way there; `after` waits for that
+// instead. `work` is {args} for `kanbarn project`, or {session} to start one. Its id, for a dialog that wants to hear how
+// it went; or null.
 let asked = 0;
-function ask(s, word, work, { hear = false } = {}) {
+function ask(s, word, work, { hear = false, after = false } = {}) {
   const place = placeOf(s);
-  if (shared(BUSY)?.[place]) return null;
+  const busy = shared(BUSY)?.[place];
+  if (busy && !after) return null;
   const id = `${Date.now()}-${asked++}`;
-  setShared(BUSY, { ...shared(BUSY), [place]: word });
+  if (!busy) setShared(BUSY, { ...shared(BUSY), [place]: word });
   setShared(WORK, [...(shared(WORK) ?? []), { id, place, word, hear, name: s.name, ...work }]);
   return id;
 }
+const stillBusy = (s) => `${DOING[busyWith(s)] ?? "Something"} is still under way here: try again in a moment.`;
+
+// Whether a session other than `id` is in a checkout. One whose folder isn't read yet counts by its path, if at all.
+const sharesCheckout = (sessions, { id, root, machine }, unread = true) => sessions().some((x) => {
+  if (x.id === id || !here(x) || (x.space.machine ?? null) !== machine) return false;
+  const p = projectOf(x);
+  if (!p && !unread) return false;
+  return p ? p.root === root : x.cwd === root || x.cwd.startsWith(`${root.replace(/[\\/]$/, "")}${root.includes("\\") ? "\\" : "/"}`);
+});
 
 /** The title bar's part: does what the others ask for. `start` starts a session. */
 export function doProjectWork(cx, sessions, start) {
   if (checking()) return;
-  for (const key of [WORK, BUSY, HEARD]) setShared(key, null); // left from a window that closed halfway
+  // Left from a window that closed halfway, but a server whose last session ended has still to be stopped.
+  const left = (shared(WORK) ?? []).filter((job) => job.lastOf);
+  for (const key of [BUSY, HEARD, DONE]) setShared(key, null);
+  setShared(WORK, left.length ? left : null);
+  const doing = new Set(); // the checkouts something is under way in: one thing at a time there, in the order asked
+  // Until one isn't overtaken, so what follows goes by how things are now.
+  const readAll = async () => { for (let i = 0; i < 5 && !await refresh(sessions); i++); };
   const work = async (cx, job) => {
     let error = null;
     try {
-      if (job.session) {
+      if (job.lastOf) {
+        await readAll().catch(() => { /* then by their paths */ });
+        if (!sharesCheckout(sessions, job.lastOf)) await kanbarn(["project", ...job.args, "--json"], 90_000);
+      } else if (job.session) {
         await start(job.session);
         notify({ title: `Setting up ${baseName(job.session.folder)}`, body: "It's on a new card, in the same lane.", level: "success" });
       } else await kanbarn(["project", ...job.args, "--json"], 90_000);
     } catch (e) { error = String(e.message ?? e); }
-    await refresh(sessions).catch(() => { /* the next poll says why */ });
+    setShared(DONE, (shared(DONE) ?? 0) + 1);
+    await readAll().catch(() => { /* the next poll says why */ });
     without(BUSY, job.place);
+    doing.delete(job.place);
     if (job.hear) {
       setShared(HEARD, { ...shared(HEARD), [job.id]: error });
       await cx.sleep(1_000);
@@ -71,9 +96,13 @@ export function doProjectWork(cx, sessions, start) {
   };
   cx.timer.every(WORK_MS, (cx) => {
     const jobs = shared(WORK) ?? [];
-    if (!jobs.length) return;
-    setShared(WORK, null);
-    for (const job of jobs) cx.spawn((cx) => work(cx, job));
+    const now = jobs.filter((job) => !doing.has(job.place) && doing.add(job.place));
+    if (!now.length) return;
+    setShared(WORK, jobs.filter((job) => !now.includes(job)));
+    for (const job of now) {
+      if (shared(BUSY)?.[job.place] !== job.word) setShared(BUSY, { ...shared(BUSY), [job.place]: job.word });
+      cx.spawn((cx) => work(cx, job));
+    }
   });
 }
 
@@ -85,13 +114,16 @@ const codeByDefault = () => (layoutOptions()?.vscode ?? "show") === "show";
 /** Whether a card has the VS Code button: its project's own setting, or else Herdr's. */
 export const showsCode = (s) => projectOf(s)?.card?.vscode ?? codeByDefault();
 
-/** Reads every card's project into shared state, or only the card `one`. */
+/** Reads every card's project into shared state, or only the card `one`. Whether it did: not when it was overtaken. */
 async function refresh(sessions, one = null) {
   const cards = [...new Map((one ? [one] : sessions()).filter(here).map((s) => [keyOf(s), s])).values()];
+  const done = shared(DONE) ?? 0;
   const list = cards.length ? JSON.parse(await kanbarn(["project", "cards", JSON.stringify(cards.map((s) => ({ dir: s.cwd, machine: s.space.machine ?? null }))), "--json"], 30_000)) : [];
+  if ((shared(DONE) ?? 0) !== done) return false; // overtaken: whatever was done reads them again itself
   const read = Object.fromEntries(cards.map((s, i) => [keyOf(s), list[i] ?? false]));
   const next = one ? { ...shared(PROJECTS), ...read } : read;
   if (JSON.stringify(next) !== JSON.stringify(shared(PROJECTS) ?? {})) setShared(PROJECTS, next);
+  return true;
 }
 
 /** Gives a part what it needs to act on projects; the board also keeps them fresh (`poll`). */
@@ -113,9 +145,10 @@ export function followProjects(view, cx, sessions, { poll = false, one = () => n
   // Runs `kanbarn project <args>` for a card; in a dialog, `done` is called when it worked.
   view.projectAct = (cx, s, word, args, done = () => {}) => {
     const id = ask(s, word, { args: [...args, ...at(s)] }, { hear: view.part === "project" });
-    if (!id) return;
-    view.projectError = null;
-    if (view.part === "project") view.projectWaits = { id, done };
+    if (view.part === "project") {
+      view.projectError = id ? null : stillBusy(s);
+      if (id) view.projectWaits = { id, done };
+    } else if (!id) notify({ title: s.name, body: stillBusy(s), level: "info" });
     cx.notify();
   };
   if (checking()) return;
@@ -129,10 +162,12 @@ export function openProject(s) {
 
 /** Stops a checkout's dev server as its last session ends; nothing else on the board would show it. */
 export function stopWithLast(s, sessions) {
+  if (isSandbox(s.space.machine) && !sessions().some((x) => x.id !== s.id && x.space.machine === s.space.machine)) return; // it goes with its sandbox
   const p = projectOf(s);
-  if (p?.server?.state !== "running") return;
-  if (sessions().some((x) => x.id !== s.id && projectOf(x)?.root === p.root && (x.space.machine ?? null) === (s.space.machine ?? null))) return;
-  ask(s, "stop", { args: ["stop", ...at(s)] });
+  const of = p && { id: s.id, root: p.root, machine: s.space.machine ?? null };
+  if (!p || (p.server.state !== "running" && busyWith(s) !== "start") || sharesCheckout(sessions, of, false)) return;
+  // After what's under way there, which may be starting it, or a session that will need it: so it's looked at again then.
+  ask(s, "stop", { args: ["stop", ...at(s)], lastOf: of }, { after: true });
 }
 
 // Whether a link has something to open: one on localhost needs the dev server, if it's Kanbarn that starts it.
@@ -232,26 +267,29 @@ export function initProject(view, cx, sessions, { beside, agents }) {
   view.projectForm = null;
   view.projectOutput = [];
   view.projectChanged = false;
-  const s = sessions().find((x) => x.id === props()?.tab);
-  followProjects(view, cx, sessions, { one: () => sessions().find((x) => x.id === s?.id) });
+  const card = () => sessions().find((x) => x.id === props()?.tab); // looked up each time: its folder can change
+  followProjects(view, cx, sessions, { one: card });
   view.assistants = null;
   view.projectWaits = null; // {id, done} for what this dialog asked for last
   view.setUpWithClaude = (cx) => {
-    const p = projectOf(s);
-    if (!p || busyWith(s)) return;
+    const s = card();
+    const p = s && projectOf(s);
+    if (!p) return;
     const who = assistantFor(view, s, p);
     view.projectError = !who ? "Still looking which assistants there are: try again in a moment." : !who.argv ? "Neither Claude nor Codex is installed on this computer." : null;
     const id = view.projectError ? null : ask(s, "setup", { session: beside(s, p.root, [...who.argv, PROMPT]) }, { hear: true });
+    if (!id) view.projectError ??= stillBusy(s);
     if (id) view.projectWaits = { id, done: () => closeOverlay(props().overlay) };
     cx.notify();
   };
-  if (checking() || !s) return;
+  if (checking() || !card()) return;
   cx.spawn(async (cx) => {
     try { view.assistants = await agents(); } catch { view.assistants = [{ key: "claude", installed: true, run: ["claude"] }]; } // not known: just try
     cx.notify();
   });
   const look = (cx) => cx.spawn(async (cx) => {
-    const p = projectOf(s);
+    const s = card();
+    const p = s && projectOf(s);
     if (!p || p.gone || view.looking) return;
     view.looking = true;
     try {
@@ -278,6 +316,7 @@ export function initProject(view, cx, sessions, { beside, agents }) {
 function openForm(view, run) {
   const link = (l = {}) => ({ name: InputState.new({ value: l.name ?? "", placeholder: "Web" }), url: InputState.new({ value: l.url ?? "", placeholder: "http://localhost:5173" }) });
   view.projectForm = {
+    was: run && { command: run.command, links: run.links.map(({ name, url }) => ({ name, url })) }, // the file can change meanwhile
     command: InputState.new({ value: run?.command ?? "", placeholder: "npm run dev" }),
     links: (run?.links?.length ? run.links : [{}]).map(link), link,
   };
@@ -300,7 +339,7 @@ async function openFile(view, cx, file) {
 function save(view, cx, s) {
   const f = view.projectForm;
   const links = f.links.map((l) => ({ name: l.name.value().trim(), url: l.url.value().trim() })).filter((l) => l.name || l.url);
-  view.projectAct(cx, s, "save", ["set-run", JSON.stringify({ command: f.command.value().trim(), links })], () => { view.projectForm = null; });
+  view.projectAct(cx, s, "save", ["set-run", JSON.stringify({ command: f.command.value().trim(), links, was: f.was })], () => { view.projectForm = null; });
 }
 
 /** The dialog. `ui` has the board's button, chip and field, `sessions()` and `tildify`. */
@@ -433,10 +472,10 @@ function form(view, ui, s) {
     .child(label("The command that starts the dev server, at the repo's root (leave empty for links only)"))
     .child(ui.field(f.command).font_family("JetBrains Mono"))
     .child(label("Links: a name, and the address it opens"))
-    .children(f.links.map((l, i) => h_flex().id(`form-link-${i}`).gap(8).items_center()
+    .child(v_flex().id("form-links").max_h(300).overflow_y_scrollbar().gap(6).children(f.links.map((l, i) => h_flex().id(`form-link-${i}`).gap(8).items_center()
       .child(div().w(130).flex_none().child(ui.field(l.name)))
       .child(div().flex_1().min_w(0).child(ui.field(l.url).font_family("JetBrains Mono")))
-      .child(ui.button(`form-rm-${i}`, "✕", false, (cx) => { f.links.splice(i, 1); cx.notify(); }))))
+      .child(ui.button(`form-rm-${i}`, "✕", false, (cx) => { f.links.splice(i, 1); cx.notify(); })))))
     .child(h_flex().child(ui.button("form-add", "Add link", false, (cx) => { f.links.push(f.link()); cx.notify(); })))
     .when(Boolean(view.projectError), (el) => el.child(div().pt(6).text_size(12).text_color(t.ansi1).child(view.projectError)))
     .child(h_flex().pt(10).gap(8).justify_end()

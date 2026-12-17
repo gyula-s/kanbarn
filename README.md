@@ -181,7 +181,8 @@ card:
 - **On the card:** **▶ Start**, **Stop** while it runs, and the first three links (the rest are in the dialog). Links on
   localhost light up while the server runs. If it stops by itself the card says so, and the dialog has its last output.
 - **The switch** adds `enabled: false`, which hides the section and keeps its settings. Kanbarn changes only the
-  setting you touched, so your comments and layout stay; what it can't change safely it asks you to change by hand.
+  setting you touched, so your comments and layout stay (a setting you remove takes the comment on its own line with
+  it); what it can't change safely it asks you to change by hand.
 - **VS Code button:** `vscode` shows or hides it on this project's cards. Left out (**Default** in the dialog), it
   follows **Settings → Look → VS Code button on cards**, which is for every project. VS Code still opens from a card's
   **⋯** and from an open session.
@@ -192,9 +193,10 @@ card:
   kept in `~/.kanbarn/approvals/`. Allowing it covers:
   - on your computer, every checkout of the repo (by its `origin`), and the repo's sandboxes;
   - in a sandbox, the repo's sandboxes, but not your computer;
-  - only that folder, when the repo has no `origin` (its worktrees too), or on your computer when a sandbox was ever
-    given the folder: a sandbox can change what's in it, `origin` included. That goes for its
-    worktrees too. (A sandbox removed before Kanbarn kept track of this isn't known.)
+  - only that folder (on your computer, its worktrees too) when the repo has no `origin`;
+  - only that folder, on your computer, when a sandbox was ever given it, or the checkout it's a worktree of: a sandbox
+    can change what's in it, `origin` included. A folder is still known after you move it, but not a copy of it or
+    something moved out of it, nor one whose sandbox was removed before Kanbarn kept track of this.
 - **The command** runs at the repo's root, in your login shell (`cmd` on Windows, `bash` in a sandbox), and has to keep
   running: one that starts something in the background and returns shows as ended. What's set up only for interactive
   shells (nvm in `.zshrc`, say) isn't there, so load it in the command.

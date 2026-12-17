@@ -196,3 +196,82 @@ test('an empty section can be turned off, and odd anchors get a plain answer, qu
   assert.equal(parse(`a: &a 1\nb: [${'*a,'.repeat(20_000)}]\nrun:\n  command: x\n`).run.command, 'x');
   assert.ok(Date.now() - before < 2_000);
 });
+
+// ---- what the second review found --------------------------------------------------------------------------------
+
+const L = (...pairs) => pairs.map(([name, url]) => ({ name, url: url ?? `http://localhost:${name.length}` }));
+const A = 'http://localhost:1', B = 'http://localhost:2', C = 'http://localhost:3';
+
+test('a link whose name and address both change keeps its line, whatever else changes', () => {
+  const file = `run:\n  links:\n    # The app\n    Web: ${A}\n    # The docs\n    Docs: ${B}\n`;
+  assert.equal(setRun(file, { links: L(['App', C], ['Docs', B], ['New', A + '1']) }),
+    `run:\n  links:\n    # The app\n    App: ${C}\n    # The docs\n    Docs: ${B}\n    New: ${A}1\n`);
+  // One that can't keep its comment and get its place isn't moved.
+  assert.throws(() => setRun(file, { links: L(['Docs', A], ['Web', B]) }), /by hand/);
+});
+
+test('links keep their order in a { }, and in a new section, also when named by numbers', () => {
+  const file = `run: { command: x, links: { Web: ${A}, 3000: ${B} } }\n`;
+  assert.equal(setEnabled(file, 'run', false), `run: { command: x, links: { Web: ${A}, 3000: ${B} }, enabled: false }\n`);
+  assert.equal(setRun(file, { command: 'x', links: L(['App', A], ['3000', B]) }), `run: { command: x, links: { App: ${A}, 3000: ${B} } }\n`);
+  const made = setRun('', { command: 'x', links: L(['Web', A], ['3000', B]) });
+  assert.deepEqual(parse(made).run.links.map((l) => l.name), ['Web', '3000']);
+});
+
+test('comments inside links stay when the last link goes', () => {
+  const out = setRun(`run:\n  command: x\n  links:\n    # The app\n    Web: ${A}\n    # Later: ${B}\n`, { command: 'x' });
+  assert.equal(out, `run:\n  command: x\n  links:\n    # The app\n    # Later: ${B}\n`);
+  assert.deepEqual([parse(out).run.error, parse(out).run.links], [null, []]);
+  assert.equal(setRun(out, { command: 'x', links: L(['Web', A]) }), `run:\n  command: x\n  links:\n    Web: ${A}\n    # The app\n    # Later: ${B}\n`);
+});
+
+test('a new setting goes after the comments of the one before it', () => {
+  assert.equal(setRun(`run:\n  links:\n    Web: ${A}\n    # Docs: ${B}\n\n# cards\ncard:\n  vscode: true\n`, { command: 'x', links: L(['Web', A]) }),
+    `run:\n  links:\n    Web: ${A}\n    # Docs: ${B}\n  command: x\n\n# cards\ncard:\n  vscode: true\n`);
+});
+
+test('a command folded over lines can be changed, one of several lines by hand', () => {
+  assert.equal(setRun('run:\n  command: >-\n    npm run\n    dev\n  enabled: true\n', { command: 'npm start' }), 'run:\n  command: npm start\n  enabled: true\n');
+  assert.throws(() => setRun('run:\n  command: |\n    a\n    b\n', { command: 'c' }), /by hand/);
+  assert.throws(() => setRun('run:\n  command: >- # why\n    a\n', { command: 'c' }), /by hand/);
+});
+
+test("the library's own words aren't shown", () => {
+  assert.match(parse('run:\n  command: x\n---\na: 1\n').error.message, /only ---/);
+  assert.match(parse(`a: ${'['.repeat(20_000)}`).error.message, /levels/);
+  const many = `a: &a [${'1,'.repeat(50)}]\nb: &b [${'*a,'.repeat(50)}]\nc: [${'*b,'.repeat(50)}]\nrun:\n  command: x\n`;
+  assert.throws(() => setEnabled(many, 'run', false), /by hand/);
+});
+
+test("a quote that's never closed is said where it opens", () => {
+  assert.equal(parse('run:\n  command: "npm run dev\n  links:\n    Web: x\ncard:\n  vscode: true\n').error.line, 2);
+  assert.equal(parse("run:\n  command: 'npm run dev\n  enabled: true\n").error.line, 2);
+});
+
+test('names may have joined emoji, and the limits are where they say', () => {
+  const run = (name, command = 'x') => parse(`run:\n  command: ${command}\n  links:\n    ${name}: ${A}\n`).run.error;
+  assert.equal(run('👩‍💻 Admin'), null);
+  assert.equal(run('👩🏽‍💻'), null);
+  assert.match(run('Ad‍min').message, /hidden/);
+  assert.equal(run('n'.repeat(40)), null);
+  assert.match(run('n'.repeat(41)).message, /too long/);
+  assert.equal(run('a', 'x'.repeat(2000)), null);
+  assert.match(run('a', 'x'.repeat(2001)).message, /2000/);
+  const links = (n) => parse(`run:\n  links:\n${Array.from({ length: n }, (_, i) => `    l${i}: ${A}\n`).join('')}`).run.error;
+  assert.equal(links(20), null);
+  assert.match(links(21).message, /20 links/);
+});
+
+test('a comment after a { } stays, once', () => {
+  let file = `run: { command: x } # why\n`;
+  for (const on of [false, true, false]) file = setEnabled(file, 'run', on);
+  assert.equal(file, 'run: { command: x, enabled: false } # why\n');
+  assert.equal(setRun(`run:\n  links: { Web: ${A} } # why\n`, { links: L(['Web', A], ['Docs', B]) }), `run:\n  links: { Web: ${A}, Docs: ${B} } # why\n`);
+});
+
+test('links change places when no comment has to follow, and a { } with comments is for changing by hand', () => {
+  assert.equal(setRun(`run:\n  links:\n    Web: ${A}\n    Docs: ${B}\n`, { links: L(['Docs', B], ['Web', C]) }), `run:\n  links:\n    Docs: ${B}\n    Web: ${C}\n`);
+  assert.throws(() => setRun(`run:\n  links:\n    Web: ${A} # main\n    Docs: ${B}\n`, { links: L(['Docs', B], ['Web', A]) }), /by hand/);
+  assert.throws(() => setRun(`run:\n  command: x\n  links: {\n    # keep me\n    Web: ${A}\n  }\n`, { command: 'x' }), /by hand/);
+  assert.equal(parse('run:\n  command: "\n').error.line, 2);
+});

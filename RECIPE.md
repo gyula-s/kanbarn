@@ -146,12 +146,13 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   `usage`, `status`, `login`, `signin(s)`, `sandbox create|ls|router|rm`, `doctor [--quick]`, `fix update|install|server|status`,
   `routines ls|add|edit|rm|run|when`, `project show|cards|look|start|stop|output|turn|set-run|set-card`). `project-file.js` reads and
   edits `.kanbarn.yml` (the `yaml` package gives positions; edits replace only that text), and `project.js` keeps the
-  allowed commands and runs dev servers as `hc` terminals named `kbdev-<hash of machine and root>`. Routines are files in `~/.kanbarn/routines`, with `.state.json` and
+  allowed commands and runs dev servers as `hc` terminals named `kbdev-<hash of machine and root>`. In `~/.kanbarn`, `approvals/` has a file for each allowed
+  command, `servers/` what each dev server was started for (`{repo, root, git}`), and `sandbox-folders` a line for every folder a sandbox ever had (`{dir, ino}`). Routines are files in `~/.kanbarn/routines`, with `.state.json` and
   `.runs.jsonl` beside them.
 - **State** in `shared()`: `kanbarn.lanes` `[{id, name}]`, `kanbarn.newLane`, `kanbarn.cards` (tab → lane),
   `kanbarn.order` (tab ids top to bottom), `kanbarn.open`, `kanbarn.editLane`,
   `kanbarn.lastFolder`, `kanbarn.full` (`{px}` while full screen), `kanbarn.repos` (`{at, login, list}`, 10 minutes),
-  `kanbarn.routines` (the routine list the board reads), `kanbarn.health` (`{checks, at}`), `kanbarn.projects` (`"machine|folder"` → what `project cards` said), `kanbarn.fix` (`{state, what, names, error}`).
+  `kanbarn.routines` (the routine list the board reads), `kanbarn.health` (`{checks, at}`), `kanbarn.projects` (`"machine|folder"` → what `project cards` said), `kanbarn.projectWork` (what cards and dialogs ask for: the title bar does it, one thing at a time in each checkout), `kanbarn.projectBusy` (`"machine|root"` → what's under way there), `kanbarn.projectHeard` (job → its error or null, until its dialog has read it), `kanbarn.projectDone` (a count of jobs done; a read that began before the last one is dropped), `kanbarn.fix` (`{state, what, names, error}`).
 - **herdr**: `spaces`, `agents`, `panes`, `layout`, `layoutOptions`, `theme`, `shared`/`setShared`, `run`
   (`space.select`, `tab.select`, `layout.show`/`hide`, `pane.focus`, `tab.close`, `space.close`),
   `openOverlay`/`closeOverlay`, `exec`, `knownAgents`, `pickFolder`, `setAgentOrder`, `notify`,
@@ -160,7 +161,7 @@ Clicking a card slides its terminal in beside the board; the board stays in view
   user/repos` (paginated), `gh repo view`, `gh repo clone`, `git rev-parse`/`remote get-url`, `ls -A` (`dir /b` on
   Windows), `hc read <terminal>` for blocked agents, `node server/bin/kanbarn.js usage --json` every minute (it reads the endpoints at most every 5 minutes, 10 after a 429, keeping the answer in `~/.kanbarn/usage.json`),
   `hc machine ls` and `kanbarn sandbox ls` every minute, `kanbarn routines --json` every 30s from the board (every 2
-  minutes while there are none), `kanbarn project cards` every 10s (for its own card, and `project look`, every 3s while Project settings is open), `kanbarn doctor --json` 4s after the title bar opens and then `--quick` every 10
+  minutes while there are none), `kanbarn project cards` every 10s (for its own card, and `project look`, every 3s while Project settings is open), which run `hc ls --all --json`, `hc run|read|kill|rm` for dev servers, and `git config --get remote.origin.url` and `git cat-file` (with fetching off) in the checkout, `code` (then `open -t`, `xdg-open` or `explorer`) for Open file, `kanbarn doctor --json` 4s after the title bar opens and then `--quick` every 10
   minutes (in full every hour), `git fetch origin main` in Kanbarn's checkout with each full check, `kanbarn fix status` every second while a fix runs, `kanbarn routines when` as a schedule is typed, `herdr-app do space.new|tab.new`, `git remote get-url origin` per folder (every 5 minutes; 200 kept), `code -n`, `open`/`xdg-open`/`rundll32 url.dll`
   for links and `open`/`xdg-open`/`explorer` for folders.
 
@@ -178,6 +179,8 @@ Clicking a card slides its terminal in beside the board; the board stays in view
 - Layout options can't change the theme; leave light, dark and accent to Herdr's own Theme settings.
 - Sessions in the same folder share a Herdr space (a new tab there); lanes are the board's own, in shared state.
 - The repo checks run on this machine only, not on a sandbox machine.
+- Herdr ends everything a dialog or menu started when it closes, also what was spawned without an owner. What has to
+  finish (starting a dev server, saving) goes through `kanbarn.projectWork`, which the title bar does.
 - Mods have no `setTimeout` or `fetch`: wait on the server with `hc wait --output`, and talk to it through the
   `kanbarn` command. A wait only sees output printed after it starts, so read the screen first.
 
