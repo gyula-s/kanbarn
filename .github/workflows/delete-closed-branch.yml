@@ -2,9 +2,8 @@
 # setting does it for merged ones.) "Restore branch" on the pull request brings it back.
 name: Delete closed branch
 
-# _target, as plain pull_request doesn't run when there's a merge conflict. Safe here: it runs none of the PR's code.
 on:
-  pull_request_target:
+  pull_request: # not _target: GitHub blocks that one on public repos
     types: [closed]
 
 permissions:
